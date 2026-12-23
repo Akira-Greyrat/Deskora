@@ -4,6 +4,14 @@ import 'package:path/path.dart' as p;
 
 import '../windows/import_path.dart';
 
+/// Resolve relative to the executable even when launched via a shortcut.
+Directory? portableSupportDirectory(String executable) {
+  final folder = File(executable).parent.path;
+  return File(p.join(folder, 'portable.flag')).existsSync()
+      ? Directory(p.join(folder, 'UserData'))
+      : null;
+}
+
 /// Windows builds derive the support directory from the executable's company
 /// and product. Keep an existing library in place, including its local paths.
 Future<Directory> libraryDirectory(Directory support) async {

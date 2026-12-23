@@ -2,6 +2,7 @@
 #include "resource.h"
 
 #include <optional>
+#include <string>
 #include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -9,6 +10,33 @@
 namespace {
 constexpr wchar_t kPreferences[] = L"Software\\Akira-Greyrat\\Deskora";
 constexpr wchar_t kIconValue[] = L"AppIcon";
+
+std::wstring PortableIconPath() {
+  std::wstring path(32768, L'\0');
+  const DWORD size = GetModuleFileNameW(
+      nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (!size || size >= path.size()) return {};
+  path.resize(size);
+  path.resize(path.find_last_of(L"\\/") + 1);
+  const DWORD flags = GetFileAttributesW((path + L"portable.flag").c_str());
+  if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_DIRECTORY)) {
+    return {};
+  }
+  return path + L"UserData\\icon.ini";
+}
+
+// Keep the selected mode for the lifetime of the process.
+const std::wstring kPortableIconPath = PortableIconPath();
+
+bool SaveIcon(DWORD value) {
+  if (!kPortableIconPath.empty()) {
+    return WritePrivateProfileStringW(L"Deskora", kIconValue,
+                                      std::to_wstring(value).c_str(),
+                                      kPortableIconPath.c_str()) != FALSE;
+  }
+  return RegSetKeyValueW(HKEY_CURRENT_USER, kPreferences, kIconValue,
+                         REG_DWORD, &value, sizeof(value)) == ERROR_SUCCESS;
+}
 }  // namespace
 
 bool FlutterWindow::SetAppIcon(int choice, bool persist) {
@@ -28,10 +56,8 @@ bool FlutterWindow::SetAppIcon(int choice, bool persist) {
   };
   HICON small_handle = load(SM_CXSMICON);
   HICON large_handle = load(SM_CXICON);
-  const DWORD value = static_cast<DWORD>(choice);
   if (!small_handle || !large_handle ||
-      (persist && RegSetKeyValueW(HKEY_CURRENT_USER, kPreferences, kIconValue,
-                                 REG_DWORD, &value, sizeof(value)) != ERROR_SUCCESS)) {
+      (persist && !SaveIcon(static_cast<DWORD>(choice)))) {
     if (small_handle) DestroyIcon(small_handle);
     if (large_handle) DestroyIcon(large_handle);
     return false;
@@ -60,9 +86,14 @@ bool FlutterWindow::OnCreate() {
 
   DWORD saved = 7;
   DWORD bytes = sizeof(saved);
-  if (RegGetValueW(HKEY_CURRENT_USER, kPreferences, kIconValue, RRF_RT_REG_DWORD,
-                   nullptr, &saved, &bytes) != ERROR_SUCCESS ||
-      !SetAppIcon(static_cast<int>(saved), false)) {
+  if (!kPortableIconPath.empty()) {
+    saved = GetPrivateProfileIntW(L"Deskora", kIconValue, 7,
+                                  kPortableIconPath.c_str());
+  } else if (RegGetValueW(HKEY_CURRENT_USER, kPreferences, kIconValue,
+                          RRF_RT_REG_DWORD, nullptr, &saved, &bytes) != ERROR_SUCCESS) {
+    saved = 7;
+  }
+  if (!SetAppIcon(static_cast<int>(saved), false)) {
     SetAppIcon(7, false);
   }
   RECT frame = GetClientArea();

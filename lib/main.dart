@@ -26,7 +26,9 @@ Future<void> main() async {
   Library? library;
   File? prefs;
   try {
-    final appData = await getApplicationSupportDirectory();
+    final appData =
+        portableSupportDirectory(Platform.resolvedExecutable) ??
+        await getApplicationSupportDirectory();
     prefs = File(p.join(appData.path, "preferences.json"));
     library = await Library.open(await libraryDirectory(appData));
   } on Exception catch (error) {
