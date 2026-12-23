@@ -66,7 +66,7 @@ void main() {
     await press(find.bySemanticsLabel('撤销'));
     expect(currentLight(), 65);
     await press(find.bySemanticsLabel('重做'));
-    await press(find.byKey(const ValueKey('资源库')));
+    await press(find.byKey(const ValueKey('鼠标指针')));
     await press(find.text('取消'));
     expect(currentLight(), 20);
     final closing = tester.binding.handleRequestAppExit();
@@ -78,7 +78,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(currentLight(), 20);
   });
-  testWidgets('灵感模板显示图片并能选取最后一套', (tester) async {
+  testWidgets('设置栏操作间距一致，文字配色左右对齐', (tester) async {
+    tester.view.physicalSize = const Size(1440, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(DeskoraApp.desktop(library: library));
+    await tester.pumpAndSettle();
+    Rect button(String name) => tester.getRect(
+      find.ancestor(
+        of: find.text(name),
+        matching: find.byWidgetPredicate((w) => w is OutlinedButton),
+      ),
+    );
+    final reset = button('重置设置'),
+        review = button('查看变更'),
+        guide = button('手动设置与还原指南');
+    expect(review.top - reset.bottom, closeTo(guide.top - review.bottom, .01));
+    expect(review.top - reset.bottom, greaterThan(0));
+    for (final b in [review, guide, button('#121F39'), button('#2B558A')]) {
+      expect(b.right, closeTo(reset.right, .01));
+    }
+    expect(button('#121F39').left, button('#2B558A').left);
+  });
+  testWidgets('只保留晴屿听潮，预览上方没有场景工具栏', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -86,7 +108,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('灵感模板')));
     await tester.pumpAndSettle();
-    final last = find.byKey(const ValueKey('template-落日余晖'));
+    expect(templates.keys, ['晴屿听潮']);
+    expect(find.text('模拟预览'), findsNothing);
+    final last = find.byKey(const ValueKey('template-晴屿听潮'));
     expect(
       find.descendant(of: last, matching: find.byType(Image)),
       findsOneWidget,
@@ -95,7 +119,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(last);
     await tester.pumpAndSettle();
-    expect(tester.widget<ImePreview>(find.byType(ImePreview)).name, '落日余晖');
+    expect(tester.widget<ImePreview>(find.byType(ImePreview)).name, '晴屿听潮');
   });
   testWidgets('我的皮肤可重新打开保存后的版本', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
@@ -121,7 +145,8 @@ void main() {
     await tester.enterText(find.byType(TextFormField), '保存后的皮肤');
     await press(find.text('确定'));
     await press(find.text('保存草稿'));
-    await press(find.byKey(const ValueKey('资源库')));
+    await press(find.byKey(const ValueKey('鼠标指针')));
+    await press(find.byKey(const ValueKey('输入法皮肤')));
     await press(open);
     await press(find.text('保存后的皮肤'));
     final preview = tester.widget<ImePreview>(find.byType(ImePreview));
@@ -156,15 +181,15 @@ void main() {
     expect(other.resolve(image).existsSync(), true);
   });
 
-  testWidgets('默认桌面资源库直接导入 CUR 和 ANI', (tester) async {
+  testWidgets('CUR 和 ANI 可单独导入本地存储', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(DeskoraApp.desktop(library: library));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('资源库')));
+    await tester.tap(find.byKey(const ValueKey('鼠标指针')));
     await tester.pumpAndSettle();
-    final view = tester.widget<ImportView>(find.byType(ImportView));
+    expect(find.byKey(const ValueKey('view-2')), findsOneWidget);
 
     await tester.runAsync(() async {
       final cur = ByteData(70)
@@ -202,10 +227,7 @@ void main() {
       final aniBytes = ani.buffer.asUint8List()..setRange(76, 146, curBytes);
       final aniFile = await File('${temp.path}/animated.ani')
           .writeAsBytes(aniBytes);
-      final results = await importPaths(library, [
-        curFile.path,
-        aniFile.path,
-      ], onCursor: view.onCursor);
+      final results = await importPaths(library, [curFile.path, aniFile.path]);
       expect(results.map((result) => result.status), [
         ImportStatus.success,
         ImportStatus.success,

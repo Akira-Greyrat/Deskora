@@ -9,13 +9,14 @@ import '../apply/coordinator.dart';
 import '../apply/journal.dart';
 import '../apply/module.dart';
 import '../apply/review_view.dart';
-import '../library/catalog.dart';
+
 import '../library/gallery.dart';
 import '../library/resource_preview.dart';
 import '../library/store.dart';
 import '../packages/format.dart';
 import '../shell/controls.dart';
 import '../shell/desktop.dart';
+import '../shell/dialog.dart';
 import '../shell/workspace.dart';
 import 'module.dart';
 
@@ -40,7 +41,7 @@ class _IconEditorState extends State<IconEditor> with DesktopDraft<IconEditor> {
   final selections = PreviewQueue();
   final chosen = <String, Uint8List>{};
   final pending = <String, Object>{};
-  late final gallery = widget.library?.catalog(kind: 'icon');
+  late var gallery = widget.library?.importedIcons();
   late final paths = {
     for (final slot in IconModule.targetsByName.keys.where(
       IconModule.needsPath,
@@ -135,18 +136,10 @@ class _IconEditorState extends State<IconEditor> with DesktopDraft<IconEditor> {
       final rows = await library.versions('icons');
       if (!mounted) return;
       if (rows.isEmpty) return notice('还没有保存的图标版本');
-      final row = await showDialog<Map<String, Object?>>(
-        context: context,
-        builder: (ctx) => SimpleDialog(
-          title: const Text('打开图标版本'),
-          children: [
-            for (final row in rows)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, row),
-                child: Text('${row["name"]}  ·  #${row["id"]}'),
-              ),
-          ],
-        ),
+      final row = await DeskDialog.choose<Map<String, Object?>>(
+        context,
+        '打开图标版本',
+        {for (final row in rows) row: '${row["name"]}  ·  #${row["id"]}'},
       );
       if (row == null || !mounted || !await leave()) return;
       final data = IconModule().parse(
@@ -228,23 +221,26 @@ class _IconEditorState extends State<IconEditor> with DesktopDraft<IconEditor> {
     String? target,
     int? expectedSize,
   }) {
+    final colors = Theme.of(context).colorScheme;
     Widget buildTile(Uint8List? image, bool loading) => Semantics(
       selected: selected,
       button: true,
       child: InkWell(
         key: target == null ? null : ValueKey('slot-$target'),
         onTap: () => onTap(image),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(8),
         child: Container(
           width: 116,
           height: 114,
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            color: selected ? ocean.withValues(alpha: .08) : Colors.white54,
+            borderRadius: BorderRadius.circular(8),
+            color: selected
+                ? colors.primary.withValues(alpha: .08)
+                : colors.surfaceContainerHighest,
             border: Border.all(
               width: 2,
-              color: selected ? ocean : Colors.transparent,
+              color: selected ? colors.primary : Colors.transparent,
             ),
           ),
           child: Column(
@@ -253,9 +249,10 @@ class _IconEditorState extends State<IconEditor> with DesktopDraft<IconEditor> {
               if (pending.containsKey(target))
                 const SizedBox.square(
                   dimension: 24,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    semanticsLabel: '正在读取所选图标',
+                  child: Icon(
+                    FLucideIcons.image,
+                    color: slate,
+                    semanticLabel: '正在读取所选图标',
                   ),
                 )
               else if (loading)
@@ -264,7 +261,11 @@ class _IconEditorState extends State<IconEditor> with DesktopDraft<IconEditor> {
                   child: Center(child: Icon(FLucideIcons.image, color: slate)),
                 )
               else if (image == null)
-                Icon(fallback ?? FLucideIcons.imageOff, size: 38, color: ocean)
+                Icon(
+                  fallback ?? FLucideIcons.imageOff,
+                  size: 38,
+                  color: colors.primary,
+                )
               else
                 Image.memory(
                   image,
@@ -313,7 +314,7 @@ class _IconEditorState extends State<IconEditor> with DesktopDraft<IconEditor> {
   @override
   Widget build(BuildContext context) => Workspace(
     title: '桌面图标',
-    active: '其他美化',
+    active: '桌面背景',
     settingsTitle: '图标设置',
     onNavigate: navigate,
     settings: SettingsPane([
@@ -321,13 +322,15 @@ class _IconEditorState extends State<IconEditor> with DesktopDraft<IconEditor> {
         '图标版本',
         FLucideIcons.layers,
         Column(
+          spacing: Controls.settingsGap,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextField(
               controller: name,
               decoration: const InputDecoration(labelText: '图标名称'),
               onChanged: (_) => edit(),
             ),
-            const SizedBox(height: 12),
+
             FButton(
               onPress: targets.isEmpty || pending.isNotEmpty ? null : save,
               child: const Text('保存图标'),
@@ -414,9 +417,21 @@ class _IconEditorState extends State<IconEditor> with DesktopDraft<IconEditor> {
                       child: const Text('移除此项'),
                     ),
                   TextButton.icon(
-                    onPressed: () => navigate('资源库'),
+                    onPressed: () async {
+                      try {
+                        final id = await pickDesktopAsset(widget.library, [
+                          'ico',
+                        ]);
+                        if (!mounted || id == null) return;
+                        setState(() {
+                          gallery = widget.library?.importedIcons();
+                        });
+                      } catch (_) {
+                        if (mounted) notice('导入失败，请检查文件格式。');
+                      }
+                    },
                     icon: const Icon(FLucideIcons.plus, size: 16),
-                    label: const Text('前往资源库导入'),
+                    label: const Text('导入图标'),
                   ),
                 ],
               ),
@@ -425,7 +440,7 @@ class _IconEditorState extends State<IconEditor> with DesktopDraft<IconEditor> {
           ),
           GallerySliver(
             rows: gallery,
-            empty: '资源库暂无 ICO。导入图标后，可为每个目标分别选择图标。',
+            empty: '暂无 ICO。导入图标后，可为每个目标分别选择图标。',
             maxWidth: 156,
             height: 114,
             tile: (row) {

@@ -2,9 +2,36 @@ import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'controls.dart';
-
 const _channel = MethodChannel('deskora/window');
+
+enum DeskoraIcon {
+  graphite(1, '曜石银', 'assets/deskora_graphite.png'),
+  cobalt(3, '钴蓝', 'assets/deskora_cobalt.png'),
+  porcelain(7, '暖瓷白', 'assets/deskora.png');
+
+  const DeskoraIcon(this.id, this.label, this.asset);
+  final int id;
+  final String label, asset;
+
+  static DeskoraIcon fromId(int? id) =>
+      values.where((choice) => choice.id == id).firstOrNull ?? porcelain;
+}
+
+class AppIconScope extends InheritedWidget {
+  const AppIconScope({
+    super.key,
+    required this.icon,
+    required this.select,
+    required super.child,
+  });
+  final DeskoraIcon icon;
+  final Future<bool> Function(DeskoraIcon) select;
+  static AppIconScope? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppIconScope>();
+  @override
+  bool updateShouldNotify(AppIconScope oldWidget) => icon != oldWidget.icon;
+}
+
 const captionWidth = 3 * 46.0;
 const titleHeight = 48.0;
 
@@ -13,7 +40,7 @@ const titleHeight = 48.0;
 class PaneChoices {
   final rail = <int, bool>{};
   final collapsed = <int, bool>{};
-  bool grain = true;
+  int? cursorLayout;
 }
 
 class DesktopWindow extends StatefulWidget {
@@ -30,10 +57,42 @@ class DesktopWindow extends StatefulWidget {
 class _DesktopWindowState extends State<DesktopWindow> {
   final panes = PaneChoices();
   bool maximized = false;
+  DeskoraIcon icon = DeskoraIcon.porcelain;
+  bool selecting = false;
+  Future<void> _readIcon() async {
+    try {
+      final saved = DeskoraIcon.fromId(
+        await _channel.invokeMethod<int>('getAppIcon'),
+      );
+      if (mounted && !selecting && saved != icon) setState(() => icon = saved);
+    } on MissingPluginException {
+      // Standalone Flutter previews use the bundled default.
+    } on PlatformException {
+      debugPrint('无法读取图标偏好，将使用暖瓷白。');
+    }
+  }
+
+  Future<bool> _selectIcon(DeskoraIcon choice) async {
+    if (selecting) return false;
+    if (choice == icon) return true;
+    selecting = true;
+    try {
+      await _channel.invokeMethod<void>('setAppIcon', choice.id);
+      if (mounted) setState(() => icon = choice);
+      return true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    } finally {
+      selecting = false;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _readIcon();
     _channel.setMethodCallHandler((call) async {
       if (mounted && call.method == 'maximized') {
         setState(() => maximized = call.arguments as bool);
@@ -59,7 +118,7 @@ class _DesktopWindowState extends State<DesktopWindow> {
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => close && states.contains(WidgetState.hovered)
                 ? Colors.white
-                : ink,
+                : Theme.of(context).colorScheme.onSurface,
           ),
           overlayColor: WidgetStateProperty.resolveWith(
             (states) => close
@@ -74,30 +133,34 @@ class _DesktopWindowState extends State<DesktopWindow> {
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      widget.child,
-      // Always available, including on review pages and modal routes.
-      Positioned(
-        top: 0,
-        right: 0,
-        child: Material(
-          type: MaterialType.transparency,
-          child: Row(
-            children: [
-              button('最小化', FLucideIcons.minus, 'minimize'),
-              button(
-                maximized ? '还原窗口' : '最大化',
-                maximized ? FLucideIcons.copy : FLucideIcons.square,
-                'toggle',
-              ),
-              button('关闭窗口', FLucideIcons.x, 'close'),
-            ],
+  Widget build(BuildContext context) => AppIconScope(
+    icon: icon,
+    select: _selectIcon,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        // Always available, including on review pages and modal routes.
+        Positioned(
+          top: 0,
+          right: 0,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Row(
+              children: [
+                button('最小化', FLucideIcons.minus, 'minimize'),
+                button(
+                  maximized ? '还原窗口' : '最大化',
+                  maximized ? FLucideIcons.copy : FLucideIcons.square,
+                  'toggle',
+                ),
+                button('关闭窗口', FLucideIcons.x, 'close'),
+              ],
+            ),
           ),
         ),
-      ),
-    ],
+      ],
+    ),
   );
 }
 
@@ -136,7 +199,7 @@ class SecondaryPage extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: const Color(0xffedf2f3),
+    color: Theme.of(context).colorScheme.surface,
     child: Column(
       children: [
         const TitleStrip(),

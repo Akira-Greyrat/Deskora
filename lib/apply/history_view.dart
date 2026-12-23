@@ -1,8 +1,8 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../shell/controls.dart';
-
+import '../shell/dialog.dart';
 import 'coordinator.dart';
 import 'journal.dart';
 import 'review_view.dart';
@@ -38,7 +38,7 @@ class _HistoryState extends State<HistoryView> {
         );
       }
       if (!snapshot.hasData) {
-        return const Center(child: CircularProgressIndicator());
+        return const SizedBox.shrink();
       }
       final ids = {
         ...snapshot.requireData,
@@ -118,9 +118,9 @@ class _EntryState extends State<_Entry> with AutomaticKeepAliveClientMixin {
 
   Future<void> run(bool remove) async {
     if (remove &&
-        await showDialog<bool>(
+        await showDeskDialog<bool>(
               context: context,
-              builder: (ctx) => AlertDialog(
+              builder: (ctx) => DeskDialog(
                 title: const Text('移除还原记录？'),
                 content: Text('将移除 $id 的历史和引用，无法再从此处恢复。已备份的文件保留。'),
                 actions: [
@@ -199,7 +199,7 @@ class _EntryState extends State<_Entry> with AutomaticKeepAliveClientMixin {
                   child: const Text('备份不可用，请检查后重试'),
                 );
               }
-              if (!snapshot.hasData) return const LinearProgressIndicator();
+              if (!snapshot.hasData) return const SizedBox.shrink();
               final r = snapshot.requireData;
               final owners = {
                 for (final (i, s) in r.plan.steps.indexed)

@@ -1,23 +1,22 @@
-import '../apply/review_view.dart';
-import '../apply/runtime.dart';
-
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
-import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flex_color_picker/flex_color_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
-import '../library/import_view.dart';
+import '../apply/review_view.dart';
+import '../apply/runtime.dart';
 import '../library/catalog.dart';
+import '../library/import_session.dart';
 import '../library/store.dart';
 import '../packages/format.dart';
 import '../shell/controls.dart';
+import '../shell/dialog.dart';
 import '../shell/workspace.dart';
 import '../windows/text_input_host.dart';
 import 'draft.dart';
@@ -49,20 +48,6 @@ String _unsupportedImeModule(Bundle bundle) {
 
 typedef _Skin = ({String name, ImeDraft draft});
 
-String _digest(Uint8List bytes) => sha256.convert(bytes).toString();
-
-// Template files are immutable during one run. Cache only their identifiers.
-final _templateIds = <String, String>{};
-Future<String> _templateId(String path) async {
-  final hit = _templateIds[path];
-  if (hit != null) return hit;
-  final bytes = await rootBundle.load(path);
-  return _templateIds[path] = await compute(
-    _digest,
-    Uint8List.sublistView(bytes),
-  );
-}
-
 class ImeEditor extends StatefulWidget {
   const ImeEditor({
     super.key,
@@ -92,8 +77,7 @@ class _ImeEditorState extends State<ImeEditor> {
   bool busy = false, asking = false;
   String? drag;
   bool dragRecorded = false;
-  final favorites = <String>{};
-  int _favoriteRead = 0;
+
   String? _backgroundKey;
   ImageProvider? _backgroundImage;
 
@@ -106,7 +90,6 @@ class _ImeEditorState extends State<ImeEditor> {
           await leave() ? AppExitResponse.exit : AppExitResponse.cancel,
     );
     if (widget.library != null) {
-      refreshFavorites();
       if (widget.initialPage != '输入法皮肤') {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) navigate(widget.initialPage);
@@ -140,7 +123,7 @@ class _ImeEditorState extends State<ImeEditor> {
     } on LibraryImportException {
       notice('无法导入，请检查 JPG 或 PNG 文件是否完整且不超过 32 MB。');
     } catch (e) {
-      notice('操作失败，请检查文件和本地资源库。');
+      notice('操作失败，请检查文件和本地存储。');
       debugPrint('皮肤操作失败：${e.runtimeType}');
     } finally {
       busy = false;
@@ -180,56 +163,27 @@ class _ImeEditorState extends State<ImeEditor> {
     }
   }
 
-  Future<T?> dialog<T>(String title, WidgetBuilder content) =>
-      Controls.dialog<T>(
-        context,
-        (ctx) => Material(
-          color: Colors.transparent,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: .min,
-              crossAxisAlignment: .stretch,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontSize: 18, fontWeight: .bold),
-                ),
-                const SizedBox(height: 14),
-                content(ctx),
-              ],
-            ),
-          ),
-        ),
-      );
-  Future<String?> choice(String title, List<String> items, {String? message}) =>
-      dialog<String>(
-        title,
-        (ctx) => Column(
-          mainAxisSize: .min,
-          crossAxisAlignment: .stretch,
-          children: [
-            if (message != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(message),
-              ),
-            for (final item in items)
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, item),
-                child: Text(item),
-              ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
-            ),
-          ],
-        ),
-      );
+  Future<T?> dialog<T>(
+    String title,
+    WidgetBuilder content, {
+    List<Widget> Function(BuildContext)? actions,
+  }) => showDeskDialog<T>(
+    context: context,
+    builder: (ctx) => DeskDialog(
+      title: Text(title),
+      content: content(ctx),
+      actions: actions?.call(ctx) ?? const [],
+    ),
+  );
+
+  Widget cancel(BuildContext ctx) => OutlinedButton(
+    onPressed: () => Navigator.pop(ctx),
+    child: const Text('取消'),
+  );
 
   Future<bool> save() async {
     if (widget.library == null) {
-      notice('无法打开本地资源库，草稿仍在编辑器中。');
+      notice('无法打开本地存储，草稿仍在编辑器中。');
       return false;
     }
     return run(() async {
@@ -249,25 +203,18 @@ class _ImeEditorState extends State<ImeEditor> {
       const persist = '保存';
       final result = await dialog<String>(
         '保存对「${skin.name}」的修改？',
-        (ctx) => Wrap(
-          alignment: .end,
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, discard),
-              child: const Text(discard),
-            ),
-            OutlinedButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, persist),
-              child: const Text(persist),
-            ),
-          ],
-        ),
+        (_) => const Text('离开编辑器前，可以保存为新的皮肤版本。'),
+        actions: (ctx) => [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, discard),
+            child: const Text(discard),
+          ),
+          cancel(ctx),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, persist),
+            child: const Text(persist),
+          ),
+        ],
       );
       return result == discard || (result == persist && await save());
     } finally {
@@ -378,15 +325,20 @@ class _ImeEditorState extends State<ImeEditor> {
         ? 0
         : await lib.resolve(draft.image!).length();
     if (!mounted) return;
-    if (await choice(
-          '打包分享',
-          ['导出 .imeskin'],
-          message:
-              '${current.name} · 微软拼音模拟预览\n${bytes == 0 ? "仅含参数 · 无图片" : "含背景原图 · ${(bytes / 1024).toStringAsFixed(1)} KB。原图可能包含拍摄信息。"}',
-        ) ==
-        null) {
-      return;
-    }
+    final confirmed = await dialog<bool>(
+      '打包分享',
+      (_) => Text(
+        '${current.name} · 微软拼音模拟预览\n${bytes == 0 ? "仅含参数 · 无图片" : "含背景原图 · ${(bytes / 1024).toStringAsFixed(1)} KB。原图可能包含拍摄信息。"}',
+      ),
+      actions: (ctx) => [
+        cancel(ctx),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('导出 .imeskin'),
+        ),
+      ],
+    );
+    if (confirmed != true || !mounted) return;
     final target = await getSaveLocation(
       suggestedName: '皮肤.imeskin',
       acceptedTypeGroups: [
@@ -503,22 +455,26 @@ class _ImeEditorState extends State<ImeEditor> {
     String name = skin.name;
     final next = await dialog<String>(
       '重命名',
-      (ctx) => Column(
-        mainAxisSize: .min,
-        children: [
-          TextFormField(
-            initialValue: name,
-            maxLength: 256,
-            autofocus: true,
-            onChanged: (s) => name = s,
-            onFieldSubmitted: (s) => Navigator.pop(ctx, s),
+      (ctx) => TextFormField(
+        initialValue: name,
+        maxLength: 256,
+        decoration: const InputDecoration(
+          labelText: '皮肤名称',
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(6)),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, name),
-            child: const Text('确定'),
-          ),
-        ],
+        ),
+        autofocus: true,
+        onChanged: (s) => name = s,
+        onFieldSubmitted: (s) => Navigator.pop(ctx, s),
       ),
+      actions: (ctx) => [
+        cancel(ctx),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, name),
+          child: const Text('确定'),
+        ),
+      ],
     );
     if (next == null) return;
     final trimmed = next.trim();
@@ -535,27 +491,25 @@ class _ImeEditorState extends State<ImeEditor> {
     Color selected = parseHex(value);
     final result = await dialog<Color>(
       label,
-      (ctx) => Column(
-        mainAxisSize: .min,
-        children: [
-          ColorPicker(
-            color: selected,
-            onColorChanged: (v) => selected = v,
-            pickersEnabled: const {
-              ColorPickerType.primary: true,
-              ColorPickerType.accent: false,
-              ColorPickerType.wheel: true,
-            },
-            showColorCode: true,
-            colorCodeHasColor: true,
-            enableShadesSelection: true,
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, selected),
-            child: const Text('确定'),
-          ),
-        ],
+      (_) => ColorPicker(
+        color: selected,
+        onColorChanged: (v) => selected = v,
+        pickersEnabled: const {
+          ColorPickerType.primary: true,
+          ColorPickerType.accent: false,
+          ColorPickerType.wheel: true,
+        },
+        showColorCode: true,
+        colorCodeHasColor: true,
+        enableShadesSelection: true,
       ),
+      actions: (ctx) => [
+        cancel(ctx),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, selected),
+          child: const Text('确定'),
+        ),
+      ],
     );
     if (result != null) {
       change(
@@ -571,106 +525,59 @@ class _ImeEditorState extends State<ImeEditor> {
   Future<void> chooseTemplate() async {
     final selected = await dialog<String>(
       '灵感模板',
-      (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
+      (ctx) => GridView.count(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        crossAxisCount: 1,
+        mainAxisSpacing: 10,
+        crossAxisSpacing: 12,
+        mainAxisExtent: 113,
         children: [
-          GridView.count(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: 2,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 12,
-            mainAxisExtent: 113,
-            children: [
-              for (final entry in templates.entries)
-                TextButton(
-                  key: ValueKey('template-${entry.key}'),
-                  onPressed: () => Navigator.pop(ctx, entry.key),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.all(4),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(11),
+          for (final entry in templates.entries)
+            TextButton(
+              key: ValueKey('template-${entry.key}'),
+              onPressed: () => Navigator.pop(ctx, entry.key),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.all(4),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: Image.asset(
+                        entry.value.$1,
+                        fit: BoxFit.cover,
+                        cacheWidth: 360,
+                      ),
                     ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                  const SizedBox(height: 5),
+                  Row(
                     children: [
                       Expanded(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(9),
-                          child: Image.asset(
-                            entry.value.$1,
-                            fit: BoxFit.cover,
-                            cacheWidth: 360,
-                          ),
+                        child: Text(
+                          entry.key,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      const SizedBox(height: 5),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              entry.key,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (entry.value.$1 == d.image)
-                            const Icon(FLucideIcons.circleCheck, size: 16),
-                        ],
-                      ),
+                      if (entry.value.$1 == d.image)
+                        const Icon(FLucideIcons.circleCheck, size: 16),
                     ],
                   ),
-                ),
-            ],
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
+                ],
+              ),
+            ),
         ],
       ),
+      actions: (ctx) => [cancel(ctx)],
     );
     if (selected != null) applyTemplate(selected);
-  }
-
-  Future<void> refreshFavorites() async {
-    final token = ++_favoriteRead;
-    try {
-      final rows = await lib.search(kind: 'image', favoritesOnly: true);
-      final ids = rows.map((row) => row['id']).toSet();
-      final names = <String>{};
-      if (ids.isNotEmpty) {
-        for (final entry in templates.entries) {
-          if (!mounted || token != _favoriteRead) return;
-          final id = await _templateId(entry.value.$1);
-          if (ids.contains(id)) names.add(entry.key);
-        }
-      }
-      if (mounted && token == _favoriteRead) {
-        setState(
-          () => favorites
-            ..clear()
-            ..addAll(names),
-        );
-      }
-    } catch (error) {
-      debugPrint('读取模板收藏失败：${error.runtimeType}');
-    }
-  }
-
-  Future<void> toggleFavorite(String name) async {
-    if (widget.library == null) {
-      setState(() {
-        if (!favorites.remove(name)) favorites.add(name);
-      });
-      return;
-    }
-    await run(() async {
-      final asset = (await ImeDraft.template(name).materialize(lib)).image!;
-      await lib.favorite(asset, !favorites.contains(name));
-      await refreshFavorites();
-    });
   }
 
   ImageProvider? get background {
@@ -695,13 +602,13 @@ class _ImeEditorState extends State<ImeEditor> {
     }
   }
 
-  Widget field(String label, Widget control) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 4),
+  Widget field(String label, Widget control) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 36),
     child: Row(
       children: [
         SizedBox(
           width: 76,
-          child: Text(label, style: const TextStyle(fontSize: 13)),
+          child: Text(label, style: const TextStyle(fontSize: 14)),
         ),
         Expanded(child: control),
       ],
@@ -750,13 +657,18 @@ class _ImeEditorState extends State<ImeEditor> {
 
   Widget colorField(String label, String key, String value) => field(
     label,
-    Align(
-      alignment: .centerRight,
-      child: OutlinedButton.icon(
-        onPressed: () => colorPicker(label, key, value),
-        icon: Icon(FLucideIcons.square, color: parseHex(value), size: 16),
-        label: Text(value),
+    OutlinedButton.icon(
+      onPressed: () => colorPicker(label, key, value),
+      icon: Container(
+        width: 16,
+        height: 16,
+        decoration: BoxDecoration(
+          color: parseHex(value),
+          borderRadius: BorderRadius.circular(3),
+          border: Border.all(color: Theme.of(context).colorScheme.outline),
+        ),
       ),
+      label: Text(value),
     ),
   );
 
@@ -765,10 +677,12 @@ class _ImeEditorState extends State<ImeEditor> {
       '背景图片',
       FLucideIcons.image,
       Column(
+        spacing: Controls.settingsGap,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (image != null)
             ClipRRect(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(6),
               child: Stack(
                 children: [
                   Image(
@@ -817,6 +731,8 @@ class _ImeEditorState extends State<ImeEditor> {
       '文字配色',
       FLucideIcons.palette,
       Column(
+        spacing: Controls.settingsGap,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           colorField('候选文字', 'color', d.color),
           colorField('选中背景', 'highlight', d.highlight),
@@ -827,6 +743,8 @@ class _ImeEditorState extends State<ImeEditor> {
       '候选窗口',
       FLucideIcons.scaling,
       Column(
+        spacing: Controls.settingsGap,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           field(
             '窗口高度',
@@ -844,7 +762,8 @@ class _ImeEditorState extends State<ImeEditor> {
       '设置与应用',
       FLucideIcons.settings2,
       Column(
-        crossAxisAlignment: .stretch,
+        spacing: Controls.settingsGap,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           OutlinedButton.icon(
             onPressed: () => edit((
@@ -854,9 +773,10 @@ class _ImeEditorState extends State<ImeEditor> {
             icon: const Icon(FLucideIcons.rotateCcw, size: 16),
             label: const Text('重置设置'),
           ),
-          const SizedBox(height: 8),
+
           if (widget.library != null)
-            OutlinedButton(
+            OutlinedButton.icon(
+              icon: const Icon(FLucideIcons.listChecks, size: 16),
               onPressed: () => run(() async {
                 final current = skin;
                 final draft = await current.draft.materialize(lib);
@@ -871,7 +791,7 @@ class _ImeEditorState extends State<ImeEditor> {
                   );
                 }
               }),
-              child: const Text('查看变更'),
+              label: const Text('查看变更'),
             ),
           if (widget.library != null)
             OutlinedButton.icon(
@@ -881,125 +801,12 @@ class _ImeEditorState extends State<ImeEditor> {
             ),
           const Text(
             '当前仅支持预览。系统应用需先在独立 Windows 环境验证。',
-            style: TextStyle(fontSize: 12),
+            style: TextStyle(fontSize: 12, height: 1.5),
           ),
         ],
       ),
     ),
   ]);
-
-  Widget templateCard(String name, String path, double imageHeight) {
-    final selected = d.image == path;
-    final favorite = favorites.contains(name);
-    return Column(
-      crossAxisAlignment: .stretch,
-      children: [
-        TextButton(
-          onPressed: () => applyTemplate(name),
-          style: TextButton.styleFrom(
-            padding: EdgeInsets.zero,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-          ),
-          child: Semantics(
-            label: name,
-            selected: selected,
-            child: Container(
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: selected ? ocean : Colors.transparent,
-                  width: 2,
-                ),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Stack(
-                  children: [
-                    Image.asset(
-                      path,
-                      cacheWidth: 440,
-                      width: double.infinity,
-                      height: imageHeight,
-                      fit: .cover,
-                    ),
-                    if (selected)
-                      const Positioned(
-                        right: 6,
-                        top: 6,
-                        child: Icon(
-                          FLucideIcons.circleCheck,
-                          color: Colors.white,
-                          size: 20,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                name,
-                maxLines: 1,
-                overflow: .ellipsis,
-                style: TextStyle(
-                  color: selected ? ocean : ink,
-                  fontWeight: selected ? .bold : .normal,
-                ),
-              ),
-            ),
-            Controls.action(
-              favorite ? '取消收藏$name' : '收藏$name',
-              FLucideIcons.heart,
-              () => toggleFavorite(name),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget templateStrip(double width, double height) {
-    final visible = width < 470 ? 2 : 4;
-    final cardWidth = (width - 10 * (visible - 1)) / visible;
-    return Column(
-      crossAxisAlignment: .stretch,
-      children: [
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                '灵感模板',
-                style: TextStyle(fontSize: 17, fontWeight: .bold),
-              ),
-            ),
-            TextButton(onPressed: chooseTemplate, child: const Text('查看全部 ›')),
-          ],
-        ),
-        SizedBox(
-          height: height + 58,
-          child: ListView.separated(
-            scrollDirection: .horizontal,
-            itemCount: templates.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 10),
-            itemBuilder: (_, i) {
-              final entry = templates.entries.elementAt(i);
-              return SizedBox(
-                width: cardWidth,
-                child: templateCard(entry.key, entry.value.$1, height),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
 
   Widget historyButton(String text, IconData icon, VoidCallback? callback) =>
       callback == null
@@ -1068,6 +875,7 @@ class _ImeEditorState extends State<ImeEditor> {
       },
       onNavigate: widget.onNavigate == null ? null : navigate,
       actions: [
+        Controls.action('重命名', FLucideIcons.pencil, rename),
         historyButton(
           '撤销',
           FLucideIcons.undo2,
@@ -1086,27 +894,7 @@ class _ImeEditorState extends State<ImeEditor> {
         ],
       ],
       settings: settings(image),
-      child: LayoutBuilder(
-        builder: (_, bounds) => Column(
-          children: [
-            Expanded(
-              child: ImePreview(
-                draft: d,
-                background: image,
-                name: skin.name,
-                rename: rename,
-              ),
-            ),
-            if (bounds.maxHeight >= 355) ...[
-              const SizedBox(height: 12),
-              templateStrip(
-                bounds.maxWidth,
-                (bounds.maxHeight * .15).clamp(65, 114),
-              ),
-            ],
-          ],
-        ),
-      ),
+      child: ImePreview(draft: d, background: image, name: skin.name),
     );
   }
 }

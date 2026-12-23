@@ -15,18 +15,16 @@ class ImePreview extends StatefulWidget {
     required this.draft,
     this.background,
     this.name = '晴屿听潮',
-    this.rename,
   });
   final ImeDraft draft;
   final ImageProvider? background;
   final String name;
-  final VoidCallback? rename;
   @override
   State<ImePreview> createState() => _ImePreviewState();
 }
 
 class _ImePreviewState extends State<ImePreview> {
-  int selected = 0, scene = 0, zoom = 100, sample = 0, page = 0;
+  int selected = 0, zoom = 100, sample = 0, page = 0;
   static const examples = [
     (
       '微风拂过',
@@ -37,7 +35,6 @@ class _ImePreviewState extends State<ImePreview> {
     ('窗外的', 'hua', ['花', '画', '话', '华', '化', '划', '滑', '桦', '哗', '花朵']),
   ];
   ImeDraft get d => widget.draft;
-  bool get night => scene == 1;
   Widget bar(List<Widget> children) => FittedBox(
     fit: .scaleDown,
     child: Row(mainAxisSize: .min, children: children),
@@ -48,10 +45,10 @@ class _ImePreviewState extends State<ImePreview> {
     final image =
         widget.background ?? (d.builtin ? AssetImage(d.image!) : null);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: paper,
-        borderRadius: BorderRadius.circular(20),
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(9),
         border: Border.all(color: Colors.black12),
       ),
       child: LayoutBuilder(
@@ -59,80 +56,13 @@ class _ImePreviewState extends State<ImePreview> {
           final tight = bounds.maxHeight < 195;
           return Column(
             children: [
-              SizedBox(
-                height: min(44, bounds.maxHeight * .2),
-                child: Row(
-                  children: [
-                    const Icon(FLucideIcons.circleDot, size: 13, color: ocean),
-                    const SizedBox(width: 7),
-                    const Flexible(
-                      child: Text(
-                        '模拟预览',
-                        maxLines: 1,
-                        overflow: .ellipsis,
-                        style: TextStyle(fontWeight: .bold),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: Text(
-                        widget.name,
-                        overflow: .ellipsis,
-                        maxLines: 1,
-                      ),
-                    ),
-                    if (widget.rename != null)
-                      Controls.action(
-                        '重命名',
-                        FLucideIcons.pencil,
-                        widget.rename!,
-                      ),
-                    if (bounds.maxWidth > 265) ...[
-                      const Spacer(),
-                      bar([
-                        for (int i = 0; i < 3; i++)
-                          Material(
-                            color: i == scene
-                                ? Colors.white
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(9),
-                            child: Controls.action(
-                              ['海岸', '夜色', '网格'][i],
-                              [
-                                FLucideIcons.sun,
-                                FLucideIcons.moon,
-                                FLucideIcons.grid2x2,
-                              ][i],
-                              () => setState(() => scene = i),
-                            ),
-                          ),
-                      ]),
-                    ],
-                  ],
-                ),
-              ),
               Expanded(
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(6),
                   child: Stack(
                     fit: .expand,
                     children: [
-                      if (scene == 2)
-                        const ColoredBox(
-                          color: Color(0xfff5f6f8),
-                          child: GridPaper(
-                            color: Color(0x4067819a),
-                            interval: 80,
-                            divisions: 2,
-                            subdivisions: 2,
-                          ),
-                        )
-                      else
-                        Image.asset(
-                          night ? 'assets/night.png' : 'assets/coast.jpg',
-                          fit: .cover,
-                        ),
+                      Image.asset('assets/coast.jpg', fit: BoxFit.cover),
                       LayoutBuilder(
                         builder: (_, box) => SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
@@ -154,7 +84,7 @@ class _ImePreviewState extends State<ImePreview> {
                                           vertical: 10,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: night ? ink : Colors.white,
+                                          color: Colors.white,
                                           borderRadius: BorderRadius.circular(
                                             10,
                                           ),
@@ -166,9 +96,7 @@ class _ImePreviewState extends State<ImePreview> {
                                                 '$phrase $pinyin│',
                                                 style: TextStyle(
                                                   fontSize: 16 * zoom / 100,
-                                                  color: night
-                                                      ? Colors.white
-                                                      : ink,
+                                                  color: ink,
                                                 ),
                                               ),
                                             ),
@@ -332,7 +260,7 @@ class _ImePreviewState extends State<ImePreview> {
               ),
               if (!tight)
                 Padding(
-                  padding: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.only(top: 12),
                   child: Row(
                     mainAxisAlignment: .spaceBetween,
                     children: [

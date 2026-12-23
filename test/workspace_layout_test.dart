@@ -48,6 +48,13 @@ void main() {
           expect(t.takeException(), isNull);
         }
 
+        for (final removed in ['资源库', '我的收藏', '还原记录', '背景图库']) {
+          expect(find.byKey(ValueKey(removed)), findsNothing);
+        }
+        await visit(find.byKey(const ValueKey('偏好设置')));
+        expect(find.text('主题'), findsOneWidget);
+        expect(find.byKey(const ValueKey('prefs-1')), findsOneWidget);
+        await visit(find.bySemanticsLabel('返回'));
         for (final dialog in ['灵感模板', '我的皮肤']) {
           await visit(find.byKey(ValueKey(dialog)));
           expect(
@@ -60,20 +67,12 @@ void main() {
           await t.pumpAndSettle();
           expect(find.text('输入法皮肤编辑器').hitTestable(), findsOneWidget);
         }
-        for (final label in [
-          '资源库',
-          '我的收藏',
-          '背景图库',
-          '鼠标指针',
-          '还原记录',
-          '其他美化',
-          '我的方案',
-        ]) {
+        for (final label in ['鼠标指针', '桌面背景', '我的方案']) {
           await visit(find.byKey(ValueKey(label)));
-          if (label == '资源库' && size.width == 920) {
+          if (label == '鼠标指针' && size.width == 920) {
             await visit(find.bySemanticsLabel('展开导航').first);
           }
-          if (label == '其他美化') {
+          if (label == '桌面背景') {
             for (final name in desktopPages.keys.skip(1)) {
               await visit(find.text(name).first);
             }

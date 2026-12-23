@@ -1,9 +1,27 @@
+import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:file_selector/file_selector.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'controls.dart';
+import '../library/store.dart';
+
+import 'dialog.dart';
+
+Future<String?> pickDesktopAsset(
+  Library? library,
+  List<String> extensions,
+) async {
+  if (library == null) throw const FormatException('本地存储不可用');
+  final file = await openFile(
+    acceptedTypeGroups: [
+      XTypeGroup(label: extensions.join(' / '), extensions: extensions),
+    ],
+  );
+  if (file == null) return null;
+  return library.ingest(File(file.path));
+}
 
 const desktopPages = {
   '壁纸': FLucideIcons.image,
@@ -35,8 +53,12 @@ class DesktopSection extends StatelessWidget {
               selected: entry.key == active,
               child: TextButton.icon(
                 style: TextButton.styleFrom(
-                  backgroundColor: entry.key == active ? ocean : Colors.white54,
-                  foregroundColor: entry.key == active ? Colors.white : ink,
+                  backgroundColor: entry.key == active
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.surfaceContainerHighest,
+                  foregroundColor: entry.key == active
+                      ? Theme.of(context).colorScheme.onPrimary
+                      : Theme.of(context).colorScheme.onSurface,
                 ),
                 onPressed: () {
                   if (entry.key != active) onNavigate(entry.key);
@@ -79,9 +101,9 @@ mixin DesktopDraft<T extends StatefulWidget> on State<T> {
     if (_asking) return false;
     _asking = true;
     try {
-      final result = await showDialog<String>(
+      final result = await showDeskDialog<String>(
         context: context,
-        builder: (dialog) => AlertDialog(
+        builder: (dialog) => DeskDialog(
           title: const Text('保存当前更改？'),
           content: const Text('舍弃后将丢失未保存的更改。'),
           actions: [
@@ -93,8 +115,8 @@ mixin DesktopDraft<T extends StatefulWidget> on State<T> {
               onPressed: () => Navigator.pop(dialog, 'discard'),
               child: const Text('舍弃'),
             ),
-            FButton(
-              onPress: () => Navigator.pop(dialog, 'save'),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, 'save'),
               child: const Text('保存'),
             ),
           ],

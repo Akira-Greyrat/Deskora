@@ -1,13 +1,83 @@
+import 'dart:io';
+
+import 'package:deskora/shell/preferences.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deskora/shell/workspace.dart';
+import 'package:deskora/shell/window.dart';
 import 'package:deskora/shell/controls.dart';
 
 import 'package:deskora/main.dart';
 
 void main() {
+  test('偏好按用户保存，无效配置回到默认值', () async {
+    final folder = await Directory.systemTemp.createTemp('deskora-prefs');
+    addTearDown(() => folder.delete(recursive: true));
+    final file = File('${folder.path}/preferences.json');
+    await file.writeAsString('{"rail":9,"grain":"false"}');
+    final prefs = await Preferences.load(file);
+    expect(prefs.get(Preference.rail), 0);
+    expect(prefs.get(Preference.grain), isTrue);
+    prefs.set(Preference.theme, 'tsuki');
+    prefs.set(Preference.accent, '#087664');
+    prefs.set(Preference.grain, false);
+    prefs.set(Preference.start, '壁纸');
+    prefs.set(Preference.layout, 1);
+    await prefs.saved;
+    final next = await Preferences.load(file);
+    expect(next.get(Preference.theme), 'tsuki');
+    expect(next.get(Preference.accent), '#087664');
+    expect(next.get(Preference.grain), isFalse);
+    expect(next.get(Preference.start), '壁纸');
+    expect(next.get(Preference.layout), 1);
+  });
+
+  testWidgets('偏好页保留草稿，关闭侧栏时内容占满窗口', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final prefs = Preferences();
+    await tester.pumpWidget(
+      DeskoraApp(
+        preferences: prefs,
+        home: const Workspace(settings: Text('设置内容'), child: TextField()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '草稿文字');
+    final start = tester.getSize(find.byType(TextField)).width;
+    await tester.tap(find.bySemanticsLabel('收起设置'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final halfway = tester.getSize(find.byType(TextField)).width;
+    expect(halfway, greaterThan(start));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byType(TextField)).width,
+      closeTo(start + 320, 1),
+    );
+    expect(find.text('设置内容'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('偏好设置')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('prefs-1')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('theme-blue-hour')));
+    await tester.pumpAndSettle();
+    expect(prefs.get(Preference.theme), 'blue-hour');
+    expect(
+      Theme.of(tester.element(find.text('主题'))).brightness,
+      Brightness.dark,
+    );
+    expect(find.text('草稿文字'), findsNothing);
+    prefs.set(Preference.panel, 2);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('设置内容'), findsOneWidget);
+    expect(find.text('草稿文字'), findsOneWidget);
+  });
+
   testWidgets('内容滚动条悬停显示，窄滑块外侧也可拖动', (tester) async {
     final controller = ScrollController();
     addTearDown(controller.dispose);
@@ -79,8 +149,9 @@ void main() {
       of: nav,
       matching: find.byWidgetPredicate((w) => w is Icon && w.size == 19),
     );
+    expect(icons, findsNWidgets(4));
     final positions = [
-      for (final i in [0, 1, 2, 5, 8]) tester.getCenter(icons.at(i)),
+      for (final i in [0, 1, 2, 3]) tester.getCenter(icons.at(i)),
     ];
     final left = tester.getCenter(find.bySemanticsLabel('收起导航')).dx;
     for (final point in positions) {
@@ -93,15 +164,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 90));
     final halfway = tester.getTopLeft(title).dx;
     expect(halfway, lessThan(start));
-    for (int j = 0; j < 5; j++) {
-      expect(tester.getCenter(icons.at([0, 1, 2, 5, 8][j])), positions[j]);
+    for (int j = 0; j < positions.length; j++) {
+      expect(tester.getCenter(icons.at([0, 1, 2, 3][j])), positions[j]);
     }
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(title).dx, lessThan(halfway));
     expect(tester.getCenter(icons.first), positions.first);
     await tester.drag(nav, const Offset(0, -130));
     await tester.pumpAndSettle();
-    expect(tester.getCenter(icons.first).dy, lessThan(positions.first.dy));
+    expect(tester.getCenter(icons.first).dy, equals(positions.first.dy));
     expect(tester.takeException(), isNull);
   });
 
@@ -125,7 +196,74 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     await tester.tap(drag);
     await tester.pumpAndSettle();
-    expect(calls, ['minimize', 'toggle', 'close', 'toggle']);
+    expect(calls, ['getAppIcon', 'minimize', 'toggle', 'close', 'toggle']);
+  });
+
+  testWidgets('图标默认为暖瓷白，可切换并记住选择，保存失败保留原图标', (tester) async {
+    const channel = MethodChannel('deskora/window');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    int? saved;
+    bool failWrite = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getAppIcon') return saved;
+      if (call.method == 'setAppIcon') {
+        if (failWrite) throw PlatformException(code: 'icon_unavailable');
+        saved = call.arguments as int;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<void> launch() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        const DeskoraApp(
+          home: Workspace(settings: Text('侧栏'), child: Text('工作区')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('偏好设置')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('prefs-5')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('icon-1')).hitTestable(),
+        findsOneWidget,
+      );
+      for (final choice in DeskoraIcon.values) {
+        expect(find.text(choice.label), findsOneWidget);
+      }
+      expect(find.text('纸张纹理'), findsOneWidget);
+    }
+
+    DeskoraIcon selected() =>
+        tester.widget<AppIconScope>(find.byType(AppIconScope)).icon;
+    Future<void> pick(int id) async {
+      await tester.tap(find.byKey(ValueKey('icon-$id')));
+      await tester.pumpAndSettle();
+    }
+
+    await launch();
+    expect(selected(), DeskoraIcon.porcelain);
+    expect(saved, isNull);
+    await pick(1);
+    expect(selected(), DeskoraIcon.graphite);
+    expect(saved, 1);
+    await pick(3);
+    expect(selected(), DeskoraIcon.cobalt);
+    expect(saved, 3);
+    await launch();
+    expect(selected(), DeskoraIcon.cobalt);
+    failWrite = true;
+    await pick(7);
+    expect(find.textContaining('无法保存图标'), findsOneWidget);
+    expect(selected(), DeskoraIcon.cobalt);
+    failWrite = false;
+    await pick(7);
+    expect(selected(), DeskoraIcon.porcelain);
+    expect(saved, 7);
+    saved = 8;
+    await launch();
+    expect(selected(), DeskoraIcon.porcelain);
   });
 
   test('R1 宽度边界', () {
@@ -156,7 +294,8 @@ void main() {
     expect(find.text('皮肤设置'), findsOneWidget);
     expect(FocusManager.instance.primaryFocus?.debugLabel, '专注预览');
     await press('收起设置');
-    await press('文字配色');
+    expect(find.text('皮肤设置'), findsNothing);
+    await press('展开设置');
     expect(find.text('皮肤设置'), findsOneWidget);
   });
 
@@ -170,7 +309,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<TextButton>(find.byKey(const ValueKey('我的皮肤')))
+          .widget<TextButton>(find.byKey(const ValueKey('桌面背景')))
           .focusNode!
           .hasFocus,
       isTrue,
@@ -210,7 +349,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-  testWidgets('隐藏栏不可聚焦，浮层隔离 Tab 并返回快捷按钮', (tester) async {
+  testWidgets('隐藏栏不可聚焦，浮层隔离 Tab 并返回标题栏按钮', (tester) async {
     final draft = FocusNode();
     final setting = FocusNode();
     addTearDown(draft.dispose);
@@ -242,7 +381,7 @@ void main() {
         .widget<TextButton>(find.byKey(const ValueKey('输入法皮肤')))
         .focusNode!;
     expect(setting.canRequestFocus, isFalse);
-    await tester.tap(find.bySemanticsLabel('配色'));
+    await tester.tap(find.bySemanticsLabel('展开设置'));
     await tester.pumpAndSettle();
     expect(nav.canRequestFocus, isFalse);
     expect(draft.canRequestFocus, isFalse);
@@ -262,7 +401,7 @@ void main() {
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(FocusManager.instance.primaryFocus?.debugLabel, '配色');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, '右侧设置栏');
     expect(draft.canRequestFocus, isTrue);
     await tester.tap(find.bySemanticsLabel('专注预览'));
     await tester.pumpAndSettle();

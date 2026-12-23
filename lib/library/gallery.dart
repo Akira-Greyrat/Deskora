@@ -26,7 +26,7 @@ class GallerySliver extends StatelessWidget {
       }
       final items = snapshot.data;
       if (items == null) {
-        return const SliverToBoxAdapter(child: LinearProgressIndicator());
+        return const SliverToBoxAdapter(child: SizedBox.shrink());
       }
       if (items.isEmpty) return SliverToBoxAdapter(child: Text(empty));
       return SliverGrid.builder(

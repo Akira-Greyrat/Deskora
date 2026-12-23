@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../cursor/decode.dart';
 import '../shell/controls.dart';
+import '../shell/dialog.dart';
 import '../windows/sounds_host.dart';
 import 'catalog.dart';
 import 'store.dart';
@@ -168,7 +169,7 @@ class _ResourceDetailsState extends State<ResourceDetails> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    return AlertDialog(
+    return DeskDialog(
       title: Text(item.title, overflow: TextOverflow.ellipsis, maxLines: 2),
       content: SizedBox(
         width: 480,

@@ -30,6 +30,10 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<>> caption_;
+  bool SetAppIcon(int choice, bool persist);
+  int app_icon_ = 7;
+  HICON small_icon_ = nullptr;
+  HICON large_icon_ = nullptr;
   bool maximized_ = false;
 };
 

@@ -143,6 +143,34 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('指针弹窗支持搜索，切换和选择期间没有进度条', (tester) async {
+      await showEditor(tester, draft, (_) {});
+      await tester.tap(find.text('帮助选择'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('更换指针 · 帮助选择'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      final search = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(search, 'missing');
+      await tester.pumpAndSettle();
+      expect(find.text('没有匹配的指针文件'), findsOneWidget);
+      await tester.enterText(search, 'arrow');
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.text('Arrow.cur'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Arrow.cur'), findsNWidgets(2));
+    });
+
     testWidgets('关闭可取消，替换前先保存并能打开新版本', (tester) async {
       await showEditor(tester, draft, (_) => fail('不应切页'));
       final closing = tester.binding.handleRequestAppExit();
@@ -189,11 +217,11 @@ void main() {
         );
         expect(await library.versions('cursor'), isEmpty);
         expect(target, isNull);
-        await tester.tap(find.byKey(const ValueKey('资源库')));
+        await tester.tap(find.byKey(const ValueKey('我的方案')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('舍弃'));
         await tester.pumpAndSettle();
-        expect(target, '资源库');
+        expect(target, '我的方案');
       });
     }
   });
@@ -308,7 +336,9 @@ void main() {
   });
 
   test('文件夹 INF 读取相对路径并保留越界角色待确认', () async {
-    final temp = await Directory.systemTemp.createTemp('deskora-cursor-folder-');
+    final temp = await Directory.systemTemp.createTemp(
+      'deskora-cursor-folder-',
+    );
     addTearDown(() => temp.delete(recursive: true));
     final library = await Library.open(Directory(p.join(temp.path, 'library')));
     addTearDown(library.close);

@@ -1,77 +1,219 @@
-import 'sounds/editor.dart';
-import 'colors/editor.dart';
-import 'wallpaper/editor.dart';
-import 'icons/editor.dart';
-import 'shell/desktop.dart';
-import 'shell/window.dart';
-import 'shell/scroll.dart';
-import 'apply/runtime.dart';
-import 'apply/history_view.dart';
+import 'dart:io';
 
-import 'package:flutter/services.dart';
-
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'apply/runtime.dart';
+import 'colors/editor.dart';
 import 'cursor/grid.dart';
-import 'library/location.dart';
-import 'library/import_view.dart';
-import 'library/store.dart';
-import 'schemes/composer.dart';
-import 'schemes/share_view.dart';
-
-import 'shell/controls.dart';
+import 'icons/editor.dart';
 import 'ime/editor.dart';
+import 'library/location.dart';
+import 'library/store.dart';
+import 'schemes/share_view.dart';
+import 'shell/desktop.dart';
+import 'shell/preferences.dart';
+import 'shell/scroll.dart';
+import 'shell/window.dart';
 import 'shell/workspace.dart';
+import 'sounds/editor.dart';
+import 'wallpaper/editor.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Library? library;
+  File? prefs;
   try {
     final appData = await getApplicationSupportDirectory();
+    prefs = File(p.join(appData.path, "preferences.json"));
     library = await Library.open(await libraryDirectory(appData));
   } on Exception catch (error) {
-    debugPrint('资源库初始化失败：${error.runtimeType}');
+    debugPrint('本地存储初始化失败：${error.runtimeType}');
   }
-  runApp(DeskoraApp.desktop(library: library));
+  final preferences = prefs == null
+      ? (Preferences()..failed = true)
+      : await Preferences.load(prefs, libraryPath: library?.assets.parent.path);
+  runApp(
+    DeskoraApp.desktop(
+      library: library,
+      preferences: preferences,
+      startWithCursors: true,
+    ),
+  );
 }
 
-class DeskoraApp extends StatelessWidget {
-  const DeskoraApp({super.key, this.home = const _PreviewPage()});
+class DeskoraApp extends StatefulWidget {
+  const DeskoraApp({
+    super.key,
+    this.home = const _PreviewPage(),
+    this.preferences,
+  });
   DeskoraApp.desktop({
     super.key,
     required Library? library,
-    ImportHandler? onBundle,
-    ImportHandler? onCursor,
+    bool startWithCursors = false,
+    this.preferences,
   }) : home = _PreviewPage(
          library: library,
          libraryEnabled: true,
-         onBundle: onBundle,
-         onCursor: onCursor,
+         initialPage:
+             preferences?.get(Preference.start) ??
+             (startWithCursors ? '鼠标指针' : '输入法皮肤'),
        );
 
   final Widget home;
+  final Preferences? preferences;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Deskora',
-    scrollBehavior: const DesktopScrolling(),
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      fontFamily: 'Microsoft YaHei UI',
-      colorScheme: ColorScheme.fromSeed(seedColor: ocean)
-          .copyWith(primary: ocean, onSurface: ink),
-    ),
-    builder: (context, child) => FTheme(
-      data: FThemeData(
-        touch: false,
-        colors: FColors.neutralLight.copyWith(primary: ocean, foreground: ink),
+  State<DeskoraApp> createState() => _DeskoraAppState();
+}
+
+class _DeskoraAppState extends State<DeskoraApp> {
+  late final preferences = widget.preferences ?? Preferences();
+  static const family = 'Microsoft YaHei UI';
+  static const shape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(6)),
+  );
+  static const button = ButtonStyle(
+    textStyle: WidgetStatePropertyAll(
+      TextStyle(
+        fontFamily: family,
+        fontSize: 14,
+        fontWeight: FontWeight.normal,
       ),
-      child: DesktopWindow(child: child!),
     ),
-    home: home,
+    shape: WidgetStatePropertyAll(shape),
+    elevation: WidgetStatePropertyAll(0),
+  );
+
+  Color _parseAccent(String value, DeskoraPalette palette) {
+    if (value == 'auto' || !value.startsWith('#')) return palette.accent;
+    try {
+      return Color(int.parse('FF${value.substring(1)}', radix: 16));
+    } on FormatException {
+      return palette.accent;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PreferenceScope(
+    preferences: preferences,
+    child: Builder(
+      builder: (context) {
+        final prefs = PreferenceScope.of(context)!;
+        final id = prefs.get(Preference.theme);
+        final systemDark =
+            MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+        final palette = DeskoraPalette.byId(
+          id == 'system' ? (systemDark ? 'charcoal' : 'paper') : id,
+        );
+        var accent = _parseAccent(prefs.get(Preference.accent), palette);
+        // Keep accent text legible when a custom accent crosses light/dark themes.
+        double contrast(Color a, Color b) {
+          final x = a.computeLuminance() + .05, y = b.computeLuminance() + .05;
+          return x > y ? x / y : y / x;
+        }
+
+        final chosen = accent;
+        for (
+          var i = 1;
+          i <= 10 && contrast(accent, palette.surface) < 3.5;
+          i++
+        ) {
+          accent = Color.lerp(chosen, palette.text, i / 10)!;
+        }
+        final foreground = accent.computeLuminance() > .179
+            ? Colors.black
+            : Colors.white;
+        final base = palette.dark ? FColors.neutralDark : FColors.neutralLight;
+        final colors = base.copyWith(
+          background: palette.background,
+          foreground: palette.text,
+          primary: accent,
+          primaryForeground: foreground,
+          secondary: palette.muted,
+          secondaryForeground: palette.text,
+          muted: palette.surface,
+          mutedForeground: palette.muted,
+          card: palette.surface,
+          border: palette.line,
+        );
+        final type = FTypeface.inherit(
+          colors: colors,
+          touch: false,
+          fontFamily: family,
+        );
+        final typography = FTypography(display: type, body: type);
+        final controls = FThemeData(
+          touch: false,
+          colors: colors,
+          typography: typography,
+          style: FStyle.inherit(
+            colors: colors,
+            typography: typography,
+            touch: false,
+          ).copyWith(borderRadius: const FBorderRadius().scale(.6)),
+        );
+        final scheme =
+            ColorScheme.fromSeed(
+              seedColor: accent,
+              brightness: palette.dark ? Brightness.dark : Brightness.light,
+            ).copyWith(
+              primary: accent,
+              onPrimary: foreground,
+              surface: palette.surface,
+              surfaceContainerHighest: palette.background,
+              onSurface: palette.text,
+              onSurfaceVariant: palette.muted,
+              outline: palette.line,
+              outlineVariant: palette.line,
+            );
+        return MaterialApp(
+          title: 'Deskora',
+          scrollBehavior: const DesktopScrolling(),
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            brightness: palette.dark ? Brightness.dark : Brightness.light,
+            scaffoldBackgroundColor: palette.background,
+            fontFamily: family,
+            splashFactory: NoSplash.splashFactory,
+            textButtonTheme: const TextButtonThemeData(style: button),
+            outlinedButtonTheme: const OutlinedButtonThemeData(style: button),
+            filledButtonTheme: const FilledButtonThemeData(style: button),
+            iconButtonTheme: const IconButtonThemeData(
+              style: ButtonStyle(shape: WidgetStatePropertyAll(shape)),
+            ),
+            listTileTheme: ListTileThemeData(
+              shape: shape,
+              dense: true,
+              titleTextStyle: TextStyle(
+                fontFamily: family,
+                fontSize: 14,
+                color: palette.text,
+              ),
+            ),
+            dividerTheme: DividerThemeData(color: palette.line, thickness: 1),
+            colorScheme: scheme,
+          ),
+          builder: (context, child) {
+            final reduce = PreferenceScope.of(context)!.get(Preference.motion);
+            final media = MediaQuery.of(context);
+            return MediaQuery(
+              data: media.copyWith(
+                disableAnimations: media.disableAnimations || reduce,
+              ),
+              child: FTheme(
+                data: controls,
+                child: DesktopWindow(child: child!),
+              ),
+            );
+          },
+          home: widget.home,
+        );
+      },
+    ),
   );
 }
 
@@ -79,198 +221,31 @@ class _PreviewPage extends StatefulWidget {
   const _PreviewPage({
     this.library,
     this.libraryEnabled = false,
-    this.onBundle,
-    this.onCursor,
+    this.initialPage = '输入法皮肤',
   });
 
   final Library? library;
   final bool libraryEnabled;
-  final ImportHandler? onBundle, onCursor;
+  final String initialPage;
   @override
   State<_PreviewPage> createState() => _PreviewPageState();
 }
 
 class _PreviewPageState extends State<_PreviewPage> {
-  String page = '输入法皮肤';
-  CursorSet? importedCursor;
-  final imports = ImportSession();
-  final _searchFocus = FocusNode(debugLabel: '搜索资源');
-
-  @override
-  void dispose() {
-    imports.dispose();
-    _searchFocus.dispose();
-    super.dispose();
-  }
-
-  static const libraryPages = {'资源库', '我的收藏', '背景图库'};
-
+  late String page = widget.initialPage;
   static bool canNavigateAway(String label) =>
       desktopPages.containsKey(label) ||
-      label == '我的方案' ||
-      label == '其他美化' ||
-      libraryPages.contains(label) ||
-      label == '鼠标指针' ||
-      label == '还原记录';
-
-  bool opensPage(String label) =>
-      canNavigateAway(label) || {'输入法皮肤', '我的皮肤', '灵感模板'}.contains(label);
-
-  void navigate(String label) {
-    if (opensPage(label)) {
-      setState(() {
-        if (page == '鼠标指针' && label != page) importedCursor = null;
-        page = label == '其他美化' ? '壁纸' : label;
-      });
-      return;
-    }
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('“$label”尚未接入。')));
-  }
+      const {'我的方案', '鼠标指针', '桌面背景'}.contains(label);
+  void navigate(String label) => setState(() {
+    page = label == '桌面背景' ? '壁纸' : label;
+  });
 
   late final coordinator = widget.library == null
       ? null
       : desktopCoordinator(widget.library!);
-  @override
-  void initState() {
-    super.initState();
-    coordinator?.recoverable().then((ids) {
-      if (mounted && ids.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('有 ${ids.length} 条变更尚未完成'),
-            action: SnackBarAction(
-              label: '查看还原记录',
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => SecondaryPage(
-                    child: Scaffold(
-                      appBar: AppBar(title: const Text('还原记录')),
-                      body: HistoryView(coordinator: coordinator!),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-    });
-  }
-
-  Widget libraryPage() {
-    if (page == '还原记录') {
-      return Workspace(
-        title: page,
-        active: page,
-        onNavigate: navigate,
-        settingsTitle: '还原帮助',
-        settings: const SettingsPane([
-          SettingGroup(
-            '还原顺序',
-            FLucideIcons.history,
-            Text('请先还原同一目标的最新记录。外部修改默认保留，共享目标需所有来源都取消后才能还原。'),
-          ),
-        ]),
-        child: coordinator == null
-            ? const Center(child: Text('无法打开本地资源库。'))
-            : HistoryView(coordinator: coordinator!),
-      );
-    }
-    final library = widget.library;
-    return Workspace(
-      title: page,
-      active: page,
-      settingsTitle: '导入帮助',
-      keyBindings: {
-        if (library != null)
-          const SingleActivator(LogicalKeyboardKey.keyF, control: true):
-              _searchFocus.requestFocus,
-      },
-      settings: SettingsPane([
-        SettingGroup(
-          '支持格式',
-          FLucideIcons.file,
-          Text(
-            [
-              '图片 · JPG、JPEG、PNG',
-              '鼠标指针 · CUR、ANI',
-              '图标 · ICO',
-              '声音 · WAV',
-              '指针映射与压缩包 · INF、ZIP',
-              '皮肤 · IMESKIN、旧版 ZIP',
-              '方案包 · ZYSCHEME',
-            ].join('\n'),
-          ),
-        ),
-        const SettingGroup(
-          '本地副本',
-          FLucideIcons.hardDrive,
-          Text('导入后可移走原文件。仍被方案版本或备份引用的资源会受到保留保护。'),
-        ),
-      ]),
-      onNavigate: navigate,
-      child: library == null
-          ? const Center(child: Text('无法打开本地资源库。'))
-          : ImportView(
-              key: ValueKey(page),
-              session: imports,
-              searchNode: _searchFocus,
-              library: library,
-              initialFavoritesOnly: page == '我的收藏',
-              initialKind: page == '背景图库' ? 'image' : null,
-              onBundle: (file) async {
-                if (p.extension(file.path).toLowerCase() == '.imeskin') {
-                  return importSkin(file, library);
-                }
-                final handler = widget.onBundle;
-                if (handler != null) return handler(file);
-                final bundle = await importScheme(file, library);
-                return ImportResult(
-                  p.basename(file.path),
-                  ImportStatus.success,
-                  detail: '已存入「我的方案」 · ${bundle.name}',
-                );
-              },
-              onCursor: (file) async {
-                final ext = p.extension(file.path).toLowerCase();
-                if (ext == '.zip') {
-                  try {
-                    return await importSkin(file, library);
-                  } on FormatException {
-                    // Ordinary cursor ZIPs have their own validated importer.
-                  }
-                }
-                final handler = widget.onCursor;
-                if (handler != null) return handler(file);
-                if (ext == '.zip' || ext == '.inf') {
-                  final draft = await importCursorSet(library, file.path);
-                  if (mounted &&
-                      libraryPages.contains(page) &&
-                      imports.shouldOpen(file)) {
-                    setState(() {
-                      importedCursor = draft;
-                      page = '鼠标指针';
-                    });
-                  }
-                } else {
-                  await library.ingest(file);
-                }
-                return ImportResult(
-                  p.basename(file.path),
-                  ImportStatus.success,
-                  detail:
-                      (ext == '.zip' || ext == '.inf') &&
-                          !imports.shouldOpen(file)
-                      ? '已导入指针素材，可在指针编辑器中分配角色。'
-                      : null,
-                );
-              },
-            ),
-    );
-  }
-
+  late final pointerControl = widget.library == null
+      ? null
+      : cursorCoordinator(widget.library!);
   @override
   Widget build(BuildContext context) => page == '我的方案' && coordinator != null
       ? ShareView(
@@ -278,8 +253,14 @@ class _PreviewPageState extends State<_PreviewPage> {
           coordinator: coordinator!,
           onNavigate: navigate,
         )
-      : page == "还原记录" || libraryPages.contains(page) || page == '我的方案'
-      ? libraryPage()
+      : page == '我的方案'
+      ? Workspace(
+          title: '我的方案',
+          active: '我的方案',
+          onNavigate: navigate,
+          settings: const SettingsPane([]),
+          child: const Center(child: Text('无法打开本地数据。')),
+        )
       : page == '壁纸'
       ? WallpaperEditor(
           library: widget.library,
@@ -307,10 +288,8 @@ class _PreviewPageState extends State<_PreviewPage> {
       : page == '鼠标指针'
       ? CursorEditor(
           library: widget.library,
-          coordinator: coordinator,
+          coordinator: pointerControl,
           onNavigate: navigate,
-          canNavigateAway: opensPage,
-          initial: importedCursor,
         )
       : ImeEditor(
           library: widget.library,

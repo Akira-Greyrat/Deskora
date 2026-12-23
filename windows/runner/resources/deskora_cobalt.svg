@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Deskora</title>
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="0.72" y2="1">
+      <stop stop-color="#568DF7"/>
+      <stop offset=".56" stop-color="#2359DA"/>
+      <stop offset="1" stop-color="#1237A2"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E0EDFF"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".32" y1="1" x2=".7" y2="0">
+      <stop stop-color="#80B8FF"/>
+      <stop offset="1" stop-color="#BDF6FE"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="246" height="246" rx="59" fill="url(#base)"/>
+  <path fill="url(#ice)" d="M55 53H126A75 75 0 0 1 126 203H55L89 169H126A41 41 0 0 0 126 87H88Z"/>
+  <path fill="url(#fold)" d="M55 75L89 109V147L55 181Z"/>
+</svg>

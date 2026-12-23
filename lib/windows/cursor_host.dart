@@ -13,6 +13,7 @@ import '../cursor/roles.dart';
 import '../library/store.dart';
 
 const _scheme = '';
+const _size = 'CursorBaseSize';
 const _source = 'Scheme Source';
 
 class CursorValue {
@@ -68,7 +69,17 @@ class CursorHost implements PlatformAdapter {
 
   Map<String, String> _roles(Target target) {
     if (!accepts(target)) throw ArgumentError.value(target.id);
-    return parseCursorRoles(target.desired);
+    final data = target.desired;
+    return parseCursorRoles(
+      data is Map && data.containsKey('roles') ? data['roles'] : data,
+    );
+  }
+
+  int? _baseSize(Target target) {
+    final data = target.desired;
+    return data is Map && data.containsKey('size')
+        ? checkedCursorSize(data['size'])
+        : null;
   }
 
   File _destination(String id) {
@@ -79,7 +90,12 @@ class CursorHost implements PlatformAdapter {
     return File(p.join(library.active.path, 'cursors', '$id$extension'));
   }
 
-  Set<String> _names(Iterable<String> roles) => {_scheme, _source, ...roles};
+  Set<String> _names(Target t) => {
+    _scheme,
+    _source,
+    if (_baseSize(t) != null) _size,
+    ..._roles(t).keys,
+  };
 
   Map<String, Object?> _json(Map<String, CursorValue?> values) => {
     for (final entry in values.entries) entry.key: entry.value?.toJson(),
@@ -94,7 +110,7 @@ class CursorHost implements PlatformAdapter {
   Future<Snap> capture(Target target) async {
     final roles = _roles(target);
     final managed = {for (final id in roles.values) _destination(id).path};
-    final values = settings.read(_names(roles.keys));
+    final values = settings.read(_names(target));
     final hashes = <String, String>{};
     final files = <String, String>{};
     final backupOnlyFiles = <String>{};
@@ -124,12 +140,14 @@ class CursorHost implements PlatformAdapter {
     );
   }
 
-  Map<String, CursorValue> _desired(Map<String, String> roles) => {
-    _scheme: CursorValue.string(''),
-    _source: CursorValue.dword(0),
-    for (final entry in roles.entries)
-      entry.key: CursorValue.string(_destination(entry.value).path),
-  };
+  Map<String, CursorValue> _desired(Target target, Map<String, String> roles) =>
+      {
+        if (_baseSize(target) case final size?) _size: CursorValue.dword(size),
+        _scheme: CursorValue.string(''),
+        _source: CursorValue.dword(0),
+        for (final entry in roles.entries)
+          entry.key: CursorValue.string(_destination(entry.value).path),
+      };
 
   Future<void> _publish(File dest, List<int> bytes, String expected) async {
     if (isLinkedImportPath(dest.path)) {
@@ -204,13 +222,13 @@ class CursorHost implements PlatformAdapter {
     for (final id in roles.values.toSet()) {
       await _persist(id);
     }
-    _replace(_desired(roles));
+    _replace(_desired(target, roles));
   }
 
   @override
   Future<bool> verify(Target target) async {
     final roles = _roles(target);
-    final desired = _desired(roles);
+    final desired = _desired(target, roles);
     final actual = await capture(target);
     final expected = {
       'values': _json(desired),
@@ -221,7 +239,7 @@ class CursorHost implements PlatformAdapter {
 
   @override
   Future<void> restore(Target target, Snap before) async {
-    final names = _names(_roles(target).keys);
+    final names = _names(target);
     final data = before.content as Map;
     final values = data['values'] as Map;
     if (before.type != 'cursor-registry' ||

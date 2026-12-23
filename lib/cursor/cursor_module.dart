@@ -9,6 +9,14 @@ import '../library/store.dart';
 import 'decode.dart';
 import 'roles.dart';
 
+const cursorSizes = [32, 48, 64, 80, 96, 112, 128];
+int checkedCursorSize(Object? size) {
+  if (size is! int || !cursorSizes.contains(size)) {
+    throw const FormatException('指针尺寸无效');
+  }
+  return size;
+}
+
 final _assetId = RegExp(r'^[0-9a-f]{64}$');
 
 Map<String, String> parseCursorRoles(Object? raw) {
@@ -66,7 +74,13 @@ class CursorModule implements Module {
 
   @override
   Map<String, Object?> parse(Map<String, Object?> data) {
+    final cover = data['image'];
+    if (cover != null && (cover is! String || !_assetId.hasMatch(cover))) {
+      throw const FormatException('封面标识无效');
+    }
     return _config = Map.unmodifiable({
+      'image': ?cover,
+      if (data.containsKey('size')) 'size': checkedCursorSize(data['size']),
       'roles': Map<String, String>.unmodifiable(
         parseCursorRoles(data['roles']),
       ),
@@ -110,7 +124,15 @@ class CursorModule implements Module {
       }
     }
     if (valid.isNotEmpty) {
-      result.add(Target(targetId, valid, assets: valid.values.toSet()));
+      result.add(
+        Target(
+          targetId,
+          data.containsKey('size')
+              ? {'roles': valid, 'size': checkedCursorSize(data['size'])}
+              : valid,
+          assets: valid.values.toSet(),
+        ),
+      );
     }
     return result;
   }

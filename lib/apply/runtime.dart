@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../sounds/module.dart';
 import '../windows/sounds_host.dart';
 import '../colors/module.dart';
@@ -61,6 +63,31 @@ List<Registration> desktopModules(
     (module: ImeModule.new, adapter: TextInputHost(), accepts: (t) => false),
     (module: CursorModule.new, adapter: cursor, accepts: cursor.accepts),
   ];
+}
+
+// Direct, user-initiated pointer changes only. Imported desktop bundles
+// keep the normal platform restrictions for every module.
+Coordinator cursorCoordinator(Library library) {
+  final adapter = CursorHost(
+    library,
+    WindowsCursorSettings(() => Platform.isWindows),
+  );
+  return Coordinator(
+    Journal(
+      library,
+      Host(
+        platform: adapter,
+        library: library,
+        modules: {CursorModule.moduleId: CursorModule.new},
+        restrictModule: (id) =>
+            Platform.isWindows && id == CursorModule.moduleId
+            ? null
+            : ManualReason.unsupported,
+        restrictTarget: (target) =>
+            adapter.accepts(target) ? null : ManualReason.unsupported,
+      ),
+    ),
+  );
 }
 
 Coordinator desktopCoordinator(Library library) {

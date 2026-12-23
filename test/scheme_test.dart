@@ -1,4 +1,7 @@
 import 'dart:convert';
+
+import 'package:deskora/shell/dialog.dart';
+
 import 'dart:io';
 
 import 'package:archive/archive.dart';
@@ -156,6 +159,21 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('我的方案')));
     await tester.pumpAndSettle();
     final preview = find.byType(SchemePreview);
+    expect(tester.widget<SchemePreview>(preview).modules, isEmpty);
+    expect(find.text('方案内容   0 / 6'), findsOneWidget);
+    expect(
+      find.descendant(of: preview, matching: find.byType(Image)),
+      findsNothing,
+    );
+    expect(await receiver.importedIcons(), isEmpty);
+    await tester.tap(find.bySemanticsLabel('打开方案版本'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('远行').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SchemePreview>(preview).modules.keys,
+      containsAll(['icons', 'ime']),
+    );
     expect(
       find.descendant(of: preview, matching: find.byType(Image)),
       findsOneWidget,
@@ -170,7 +188,7 @@ void main() {
     // The dialog waits for real file sizes while the busy indicator animates.
     for (
       var i = 0;
-      i < 100 && find.byType(AlertDialog).evaluate().isEmpty;
+      i < 100 && find.byType(DeskDialog).evaluate().isEmpty;
       i++
     ) {
       await tester.runAsync(
@@ -179,7 +197,7 @@ void main() {
       await tester.pump();
     }
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(DeskDialog), findsOneWidget);
     expect(
       find.textContaining(
         RegExp(r'图标 v1.*icons\.writable、icons\.extra', dotAll: true),

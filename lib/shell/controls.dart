@@ -1,6 +1,8 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
 import 'package:flutter/services.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'preferences.dart';
 
 const paper = Color(0xffe7e7db);
 const sky = Color(0xff7db4e4);
@@ -9,6 +11,7 @@ const ocean = Color(0xff2b558a);
 const ink = Color(0xff121f39);
 
 abstract final class Controls {
+  static const settingsGap = 10.0;
   static Widget select<T extends Object>(
     Map<String, T> items,
     T value,
@@ -31,15 +34,43 @@ abstract final class Controls {
   );
 
   static Widget toggle(String label, bool value, ValueChanged<bool> change) =>
-      FSwitch(
-        label: Text(label),
-        leadingLabel: true,
-        value: value,
-        onChange: change,
+      Row(
+        children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 14))),
+          Semantics(
+            label: label,
+            child: SizedBox(
+              width: 38,
+              height: 32,
+              child: FittedBox(
+                fit: BoxFit.contain,
+                child: FSwitch(value: value, onChange: change),
+              ),
+            ),
+          ),
+        ],
       );
 
-  static Widget tip(String label, Widget child) =>
-      FTooltip(tipBuilder: (_, _) => Text(label), child: child);
+  static Widget tip(String label, Widget child) => Builder(
+    builder: (context) =>
+        PreferenceScope.of(context)?.get(Preference.tips) == false
+        ? child
+        : Tooltip(
+            message: label,
+            excludeFromSemantics: true,
+            waitDuration: const Duration(milliseconds: 550),
+            decoration: BoxDecoration(
+              color: ink,
+              borderRadius: BorderRadius.circular(5),
+            ),
+            textStyle: const TextStyle(
+              fontSize: 12,
+              color: Colors.white,
+              fontFamily: 'Microsoft YaHei UI',
+            ),
+            child: child,
+          ),
+  );
 
   static Widget action(
     String label,
@@ -67,13 +98,6 @@ abstract final class Controls {
     builder: (_, controller, _) => trigger(controller.toggle),
   );
 
-  static Future<T?> dialog<T>(BuildContext context, WidgetBuilder builder) =>
-      showFDialog<T>(
-        context: context,
-        builder: (_, _, _) =>
-            FDialog(builder: (context, _) => builder(context)),
-      );
-
   static Widget sections(
     List<SettingGroup> groups,
     Set<String> closed,
@@ -86,14 +110,25 @@ abstract final class Controls {
     children: [
       for (final group in groups)
         FAccordionItem(
-          title: Row(
-            children: [
-              Icon(group.icon, size: 17, color: slate),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(group.title, maxLines: 1, overflow: .ellipsis),
-              ),
-            ],
+          title: Builder(
+            builder: (context) => Row(
+              children: [
+                Icon(
+                  group.icon,
+                  size: 17,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    group.title,
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: const TextStyle(fontSize: 14, fontWeight: .bold),
+                  ),
+                ),
+              ],
+            ),
           ),
           child: group.child,
         ),

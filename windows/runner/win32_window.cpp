@@ -173,7 +173,8 @@ bool Win32Window::Create(const std::wstring& title,
   constexpr DWORD caption_color = 35;  // DWMWA_CAPTION_COLOR
   const COLORREF no_color = 0xfffffffe;  // DWMWA_COLOR_NONE
   DwmSetWindowAttribute(window, caption_color, &no_color, sizeof(no_color));
-  // Desktop acrylic when supported. No wallpaper is read by the client.
+  // Use one DWM material. Applying a second accent policy can replace
+  // the backdrop with the user's solid Windows accent color.
   constexpr DWORD backdrop_type = 38;  // DWMWA_SYSTEMBACKDROP_TYPE
   const int acrylic = 3;  // DWMSBT_TRANSIENTWINDOW
   if (SUCCEEDED(DwmSetWindowAttribute(window, backdrop_type, &acrylic,

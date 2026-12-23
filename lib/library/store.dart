@@ -143,6 +143,26 @@ class Library {
             step INTEGER NOT NULL, kind TEXT NOT NULL, reference TEXT NOT NULL
           );
         """);
+        // Legacy package attachments have only a digest filename.
+        if (db
+            .select(
+              "SELECT 1 FROM sqlite_master WHERE type='table' AND name='imported_icons'",
+            )
+            .isEmpty) {
+          db.execute("""
+          BEGIN;
+          CREATE TABLE imported_icons (
+            resource_id TEXT PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,
+            name TEXT NOT NULL
+          );
+          INSERT INTO imported_icons(resource_id,name)
+          SELECT r.id, MIN(n.name) FROM resources r
+          JOIN resource_names n ON n.resource_id = r.id
+          WHERE r.kind = 'icon' AND lower(n.name) != (r.id || '.ico')
+          GROUP BY r.id;
+          COMMIT;
+        """);
+        }
         final library = Library._(assets, active, staging, backups, db);
         library._upgradeJournal();
         await library._recover();
@@ -233,8 +253,22 @@ class Library {
   Future<String> ingest(
     File source, {
     FutureOr<void> Function()? beforeCommit,
-  }) async =>
-      (await _ingestAll({source: null}, beforeCommit: beforeCommit)).single;
+  }) async => (await _ingestAll(
+    {source: null},
+    direct: true,
+    beforeCommit: beforeCommit,
+  )).single;
+
+  Future<List<Map<String, Object?>>> importedIcons() async {
+    final rows = _db.select("""
+      SELECT r.id, r.size, i.name FROM imported_icons i
+      JOIN resources r ON r.id = i.resource_id
+      ORDER BY i.name COLLATE NOCASE, r.id
+    """);
+    return [
+      for (final row in rows) {...row},
+    ];
+  }
 
   /// Commits an entire set of resources together. Expected content IDs bind
   /// each validated package entry to the bytes staged for publication.
@@ -263,6 +297,7 @@ class Library {
   Future<List<String>> _ingestAll(
     Map<File, String?> sources, {
     FutureOr<void> Function()? beforeCommit,
+    bool direct = false,
     void Function()? insertVersion,
   }) => _locked(staging, () async {
     final prepared = <_PreparedResource>[];
@@ -314,6 +349,12 @@ class Library {
             resource.id,
             resource.name,
           ]);
+          if (direct && resource.kind == 'icon') {
+            _db.execute('INSERT OR REPLACE INTO imported_icons VALUES (?, ?)', [
+              resource.id,
+              resource.name,
+            ]);
+          }
         }
         insertVersion?.call();
       });

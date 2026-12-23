@@ -137,13 +137,14 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap(find.byKey(const ValueKey('其他美化')));
+    await tap(find.byKey(const ValueKey('桌面背景')));
     await tester.enterText(find.byType(TextField).last, '编辑中的名称');
-    await tap(find.byKey(const ValueKey('资源库')));
+    await tap(find.byKey(const ValueKey('输入法皮肤')));
     expect(find.text('保存当前更改？'), findsOneWidget);
     await tap(find.text('取消'));
     await tap(find.text('0.png'));
-    await tap(find.text('前往图库导入'));
+    await tap(find.byKey(const ValueKey('鼠标指针')));
+    expect(find.text('导入图片'), findsOneWidget);
     await tap(find.text('取消'));
     await tap(find.text('保存壁纸'));
     expect((await lib.versions('wallpaper')).length, 1);

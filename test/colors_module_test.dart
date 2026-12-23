@@ -212,7 +212,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap(find.byKey(const ValueKey('其他美化')));
+    await tap(find.byKey(const ValueKey('桌面背景')));
     await tap(find.text('配色'));
     await tap(find.byKey(const ValueKey('include.systemDark')));
     await tap(find.text('保存配色'));

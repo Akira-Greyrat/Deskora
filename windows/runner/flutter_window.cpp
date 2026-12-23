@@ -1,9 +1,52 @@
 #include "flutter_window.h"
+#include "resource.h"
 
 #include <optional>
 #include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+constexpr wchar_t kPreferences[] = L"Software\\Akira-Greyrat\\Deskora";
+constexpr wchar_t kIconValue[] = L"AppIcon";
+}  // namespace
+
+bool FlutterWindow::SetAppIcon(int choice, bool persist) {
+  int resource;
+  switch (choice) {
+    case 1: resource = IDI_APP_GRAPHITE; break;
+    case 3: resource = IDI_APP_COBALT; break;
+    case 7: resource = IDI_APP_ICON; break;
+    default: return false;
+  }
+  const HWND hwnd = GetHandle();
+  const UINT dpi = GetDpiForWindow(hwnd);
+  const auto load = [resource, dpi](int metric) {
+    const int size = GetSystemMetricsForDpi(metric, dpi);
+    return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
+        MAKEINTRESOURCEW(resource), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
+  };
+  HICON small_handle = load(SM_CXSMICON);
+  HICON large_handle = load(SM_CXICON);
+  const DWORD value = static_cast<DWORD>(choice);
+  if (!small_handle || !large_handle ||
+      (persist && RegSetKeyValueW(HKEY_CURRENT_USER, kPreferences, kIconValue,
+                                 REG_DWORD, &value, sizeof(value)) != ERROR_SUCCESS)) {
+    if (small_handle) DestroyIcon(small_handle);
+    if (large_handle) DestroyIcon(large_handle);
+    return false;
+  }
+
+  SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small_handle));
+  SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(large_handle));
+  // The class icon is shared. Only release handles allocated by this window.
+  if (small_icon_) DestroyIcon(small_icon_);
+  if (large_icon_) DestroyIcon(large_icon_);
+  small_icon_ = small_handle;
+  large_icon_ = large_handle;
+  app_icon_ = choice;
+  return true;
+}
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -15,6 +58,13 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  DWORD saved = 7;
+  DWORD bytes = sizeof(saved);
+  if (RegGetValueW(HKEY_CURRENT_USER, kPreferences, kIconValue, RRF_RT_REG_DWORD,
+                   nullptr, &saved, &bytes) != ERROR_SUCCESS ||
+      !SetAppIcon(static_cast<int>(saved), false)) {
+    SetAppIcon(7, false);
+  }
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -32,7 +82,16 @@ bool FlutterWindow::OnCreate() {
   caption_->SetMethodCallHandler([this](const auto& call, auto result) {
     const auto& method = call.method_name();
     const HWND hwnd = GetHandle();
-    if (method == "drag") {
+    if (method == "getAppIcon") {
+      result->Success(flutter::EncodableValue(app_icon_));
+      return;
+    } else if (method == "setAppIcon") {
+      const auto* choice = std::get_if<int32_t>(call.arguments());
+      if (!choice || !SetAppIcon(*choice, true)) {
+        result->Error("icon_unavailable", "Cannot update the app icon");
+        return;
+      }
+    } else if (method == "drag") {
       ReleaseCapture();
       PostMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
     } else if (method == "toggle") {
@@ -64,6 +123,9 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   caption_.reset();
+  if (small_icon_) DestroyIcon(small_icon_);
+  if (large_icon_) DestroyIcon(large_icon_);
+  small_icon_ = large_icon_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -86,6 +148,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_DPICHANGED:
+      if (large_icon_) SetAppIcon(app_icon_, false);
+      break;
     case WM_SIZE:
       if (caption_ && wparam != SIZE_MINIMIZED &&
           maximized_ != (wparam == SIZE_MAXIMIZED)) {

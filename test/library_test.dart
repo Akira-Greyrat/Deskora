@@ -4,6 +4,8 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -38,6 +40,32 @@ void main() {
       ),
     );
   }
+
+  test('旧方案附件不出现在图标列表，单独导入同一文件后才显示并保留名称', () async {
+    final source = File('windows/runner/resources/app_icon.ico');
+    final hash = sha256.convert(await source.readAsBytes()).toString();
+    final attached = await source.copy(p.join(temporary.path, '$hash.ico'));
+    await lib.ingestAll({attached: hash});
+    expect(await lib.importedIcons(), isEmpty);
+    final independent = await lib.ingest(
+      File('windows/runner/resources/app_icon_cobalt.ico'),
+    );
+    lib.close();
+    // Reproduce the pre-migration database with both resource origins.
+    final db = sqlite3.open(p.join(root.path, 'library.sqlite'));
+    db.execute('DROP TABLE imported_icons');
+    db.close();
+    lib = await Library.open(root);
+    expect((await lib.importedIcons()).single['id'], independent);
+    expect(lib.resolve(hash).existsSync(), isTrue);
+    expect(await lib.ingest(source), hash);
+    lib.close();
+    lib = await Library.open(root);
+    expect(
+      (await lib.importedIcons()).map((row) => row['name']),
+      unorderedEquals(['app_icon.ico', 'app_icon_cobalt.ico']),
+    );
+  });
 
   test('R2 文件身份和留存', () async {
     final first = await image('one/first.png');

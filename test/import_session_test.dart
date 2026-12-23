@@ -123,11 +123,15 @@ void main() {
     addTearDown(t.view.reset);
     t.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
-    await t.pumpWidget(DeskoraApp.desktop(library: lib));
+    final session = ImportSession();
+    addTearDown(session.dispose);
+    Widget page(String key) => DeskoraApp(
+      home: Scaffold(
+        body: ImportView(key: ValueKey(key), library: lib, session: session),
+      ),
+    );
+    await t.pumpWidget(page('first'));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('资源库')));
-    await t.pumpAndSettle();
-    final session = t.widget<ImportView>(find.byType(ImportView)).session!;
     late Completer<void> release;
     late Future<void> task;
     await t.runAsync(() async {
@@ -148,13 +152,9 @@ void main() {
     expect(find.textContaining('样本0.imeskin'), findsOneWidget);
     expect(find.text('已处理 0 / 4 项  ·  成功 0 项'), findsOneWidget);
     await session.start(lib, () async => throw StateError('重复导入'));
-    for (final label in ['还原记录', '我的收藏']) {
-      await t.ensureVisible(find.byKey(ValueKey(label)));
-      await t.pump();
-      await t.tap(find.byKey(ValueKey(label)));
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 300));
-    }
+    await t.pumpWidget(page('second'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
     expect(find.text('停止导入'), findsOneWidget);
     await t.tap(find.text('停止导入'));
     await t.pump();

@@ -204,7 +204,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap(find.byKey(const ValueKey('其他美化')));
+    await tap(find.byKey(const ValueKey('桌面背景')));
     await tap(find.text('图标'));
     final selectedImage = find.descendant(
       of: find.byKey(const ValueKey('slot-system')),

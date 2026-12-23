@@ -71,7 +71,10 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
-    - assets/
+    - assets/coast.jpg
+    - assets/deskora.png
+    - assets/deskora_graphite.png
+    - assets/deskora_cobalt.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

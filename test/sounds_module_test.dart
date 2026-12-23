@@ -166,7 +166,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap(find.byKey(const ValueKey('其他美化')));
+    await tap(find.byKey(const ValueKey('桌面背景')));
     await tap(find.text('声音'));
     await tap(find.text('保持原样').first);
     await tap(find.text('无声').last);

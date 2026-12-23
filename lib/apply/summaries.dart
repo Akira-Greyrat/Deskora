@@ -64,6 +64,10 @@ String targetSummary(Target t) {
     return '$title · ${data["path"] ?? "替换图标"}';
   }
   if (t.id == 'windows.cursor.scheme' && data is Map) {
+    final roles = data['roles'];
+    if (roles is Map) {
+      return '$title · ${roles.length} 个角色 · ${data['size']} px';
+    }
     return '$title · ${data.length} 个角色';
   }
   return title;

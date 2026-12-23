@@ -7,6 +7,7 @@ import '../library/store.dart';
 import '../packages/format.dart';
 import '../shell/controls.dart';
 import '../shell/desktop.dart';
+import '../shell/dialog.dart';
 import '../shell/workspace.dart';
 import 'module.dart';
 
@@ -54,7 +55,7 @@ class _ColorEditorState extends State<ColorEditor>
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
   Future<void> navigate(String page) async {
-    if (page != '其他美化' && await leave() && mounted) widget.onNavigate(page);
+    if (page != '桌面背景' && await leave() && mounted) widget.onNavigate(page);
   }
 
   @override
@@ -68,7 +69,7 @@ class _ColorEditorState extends State<ColorEditor>
       if (current == revision) dirty = false;
       notice('已保存「$title」');
     } catch (_) {
-      if (mounted) notice('保存失败，请检查本地资源库。');
+      if (mounted) notice('保存失败，请检查本地存储。');
     }
   }
 
@@ -77,18 +78,10 @@ class _ColorEditorState extends State<ColorEditor>
       final rows = await widget.library!.versions('colors');
       if (!mounted) return;
       if (rows.isEmpty) return notice('还没有保存的配色版本');
-      final row = await showDialog<Map<String, Object?>>(
-        context: context,
-        builder: (ctx) => SimpleDialog(
-          title: const Text('打开配色版本'),
-          children: [
-            for (final row in rows)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, row),
-                child: Text('${row["name"]}  ·  #${row["id"]}'),
-              ),
-          ],
-        ),
+      final row = await DeskDialog.choose<Map<String, Object?>>(
+        context,
+        '打开配色版本',
+        {for (final row in rows) row: '${row["name"]}  ·  #${row["id"]}'},
       );
       if (row == null || !mounted) return;
       final data = ColorModule().parse(
@@ -166,7 +159,7 @@ class _ColorEditorState extends State<ColorEditor>
   @override
   Widget build(BuildContext context) => Workspace(
     title: '系统配色',
-    active: '其他美化',
+    active: '桌面背景',
     settingsTitle: '配色设置',
     onNavigate: navigate,
     settings: SettingsPane([
@@ -174,10 +167,11 @@ class _ColorEditorState extends State<ColorEditor>
         '外观',
         FLucideIcons.monitor,
         Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: Controls.settingsGap,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text('只保存和应用勾选项。未勾选项仍可预览。'),
-            const SizedBox(height: 10),
+
             include('systemDark', '系统模式'),
             include('appsDark', '应用模式'),
             include('transparency', '透明效果'),
@@ -243,13 +237,14 @@ class _ColorEditorState extends State<ColorEditor>
         '配色版本',
         FLucideIcons.layers,
         Column(
+          spacing: Controls.settingsGap,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextField(
               controller: name,
               onChanged: (_) => edit(),
               decoration: const InputDecoration(labelText: '配色名称'),
             ),
-            const SizedBox(height: 12),
             FButton(
               onPress: selected.isNotEmpty && widget.library != null
                   ? save
@@ -317,7 +312,7 @@ class _ColorEditorState extends State<ColorEditor>
                 clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
                   color: bg.withValues(alpha: alpha),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(8),
                   boxShadow: const [
                     BoxShadow(
                       blurRadius: 32,

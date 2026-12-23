@@ -1,6 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart';
+import 'package:deskora/main.dart';
+import 'package:deskora/cursor/grid.dart';
 import 'package:path/path.dart' as p;
 import 'package:deskora/apply/coordinator.dart';
 import 'package:deskora/apply/journal.dart';
@@ -9,11 +12,32 @@ import 'package:deskora/apply/planner.dart';
 import 'package:deskora/apply/runtime.dart';
 import 'package:deskora/cursor/cursor_module.dart';
 import 'package:deskora/cursor/decode.dart';
+
 import 'package:deskora/library/store.dart';
 import 'package:deskora/packages/format.dart';
 import 'package:deskora/windows/cursor_host.dart';
 
 import 'cursor_preview_test.dart' show ani, cur;
+
+// Wait for verification and journal writes, not just the registry refresh.
+class TrackedCoordinator extends Coordinator {
+  TrackedCoordinator(super.journal);
+  Future<Result>? pending;
+  @override
+  Future<Result> apply(Plan plan) => pending = super.apply(plan);
+  @override
+  Future<Result> revert(
+    String id,
+    Set<String> modules, {
+    Set<String> overwrite = const {},
+    Map<String, String>? reviewed,
+  }) => pending = super.revert(
+    id,
+    modules,
+    overwrite: overwrite,
+    reviewed: reviewed,
+  );
+}
 
 class FakeCursors implements CursorSettings {
   final values = <String, CursorValue>{};
@@ -226,6 +250,156 @@ void main() {
       await Directory(p.join(library.active.path, 'cursors')).exists(),
       false,
     );
+  });
+
+  test('套件尺寸和旧值共同备份，还原时删除原本不存在的注册表项', () async {
+    final asset = await ingest('Arrow.cur', cur([(size: 8, x: 2, y: 4)]));
+    Plan sized(int size) => prepare(
+      Bundle(
+        kind: 'scheme',
+        name: '自定义',
+        modules: {
+          'cursor': {
+            'roles': {'Arrow': asset},
+            'size': size,
+          },
+        },
+        assets: {asset},
+      ),
+      {'cursor'},
+      coordinator.host,
+    );
+    expect(sized(33).canApply, isFalse);
+    for (final previous in [null, 48]) {
+      if (previous != null) {
+        settings.values['CursorBaseSize'] = CursorValue.dword(previous);
+      }
+      final done = await coordinator.apply(sized(96));
+      expect(done.status, 'verified');
+      expect(settings.values['CursorBaseSize']!.bytes, [96, 0, 0, 0]);
+      expect(
+        (await coordinator.revert(done.id!, {'cursor'})).status,
+        'restored',
+      );
+      expect(settings.values['Arrow']!.text, originalArrow.text);
+      expect(
+        settings.values['CursorBaseSize']?.bytes,
+        previous == null ? null : [48, 0, 0, 0],
+      );
+    }
+  });
+
+  test('指针 ZIP 可将封面、尺寸和多个角色带入新库', () async {
+    final folder = await temp.createTemp('suite');
+    await File(p.join(folder.path, '01_Arrow.cur'))
+        .writeAsBytes(cur([(size: 8, x: 1, y: 3)]));
+    await File(p.join(folder.path, '02_Help.cur'))
+        .writeAsBytes(cur([(size: 8, x: 2, y: 4)]));
+    await File('assets/deskora.png').copy(p.join(folder.path, '套件预览.png'));
+    final raw = await importCursorSet(library, folder.path);
+    expect(raw.cover, isNotNull);
+    final set = CursorSet(
+      '星湾',
+      raw.assets,
+      raw.roles,
+      {},
+      cover: raw.cover,
+      size: 80,
+    );
+    final version = await set.save(library);
+    final copy = await openCursorSet(library, version, set.name);
+    final zip = File(p.join(temp.path, 'export.zip'));
+    await exportCursorSet(library, copy, zip);
+    final other = await Library.open(await temp.createTemp('second'));
+    addTearDown(other.close);
+    final restored = await importCursorSet(other, zip.path);
+    expect(restored.name, '星湾');
+    expect(restored.roles.keys, containsAll(['Arrow', 'Help']));
+    expect(restored.config, set.config);
+    expect(other.resolve(restored.cover!).existsSync(), true);
+    await expectLater(
+      exportCursorSet(library, copy, zip),
+      throwsFormatException,
+    );
+  });
+
+  testWidgets('从详情页调整大小、套用并还原后可返回三种套件视图', (tester) async {
+    tester.view.physicalSize = const Size(1440, 980);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final tracked = TrackedCoordinator(coordinator.journal);
+    late CursorSet suite;
+    await tester.runAsync(() async {
+      final file = await File(p.join(temp.path, 'Arrow.cur'))
+          .writeAsBytes(cur([(size: 8, x: 2, y: 4)]));
+      suite = await importCursorSet(library, file.path);
+      await suite.save(library);
+    });
+    await tester.pumpWidget(
+      DeskoraApp(
+        home: CursorEditor(
+          library: library,
+          initial: suite,
+          onNavigate: (_) {},
+          coordinator: tracked,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保持系统大小'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('64 px').last);
+    await tester.pumpAndSettle();
+    Future<void> operation(String text) async {
+      await tester.ensureVisible(find.text(text));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        tracked.pending = null;
+        await tester.tap(find.text(text));
+        final result = await tracked.pending!.timeout(
+          const Duration(seconds: 45),
+        );
+        expect(result.status, text == '一键套用' ? 'verified' : 'restored');
+      });
+      await tester.pumpAndSettle();
+    }
+
+    await operation('一键套用');
+    expect(find.textContaining('已套用到 Windows'), findsOneWidget);
+    expect(settings.values['CursorBaseSize']?.bytes, [64, 0, 0, 0]);
+    await operation('还原上次设置');
+    expect(settings.values['CursorBaseSize'], isNull);
+    expect(settings.values['Arrow']?.text, originalArrow.text);
+    await tester.tap(find.text('返回套件'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('舍弃'));
+    await tester.pumpAndSettle();
+    for (final i in [0, 1, 2]) {
+      await tester.tap(find.byKey(ValueKey('view-$i')));
+      await tester.pumpAndSettle();
+      expect(find.text('Arrow'), findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('旧桌面方案中的套件可打开，单独保存后不重复列出', () async {
+    final id = await ingest('Arrow.cur', cur([(size: 8, x: 1, y: 3)]));
+    final config = {
+      'roles': {'Arrow': id},
+    };
+    final version = await library.save(
+      'scheme',
+      '海岸',
+      {
+        'modules': {'cursor': config},
+      },
+      {id},
+    );
+    expect((await SuiteInfo.list(library)).single.id, version);
+    final set = await openCursorSet(library, version, '海岸');
+    expect(set.roles, config['roles']);
+    final saved = await set.save(library);
+    expect((await SuiteInfo.list(library)).single.id, saved);
   });
 
   test('刷新失败时恢复所触及的注册表值', () async {

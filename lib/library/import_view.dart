@@ -5,6 +5,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/controls.dart';
+import '../shell/dialog.dart';
 import 'catalog.dart';
 import 'import_session.dart';
 import 'resource_preview.dart';
@@ -223,12 +224,12 @@ class _ImportViewState extends State<ImportView> {
         .toList(growable: false);
     var issuesOnly = missed.isNotEmpty && missed.length < all.length;
     final stopped = session.stopped;
-    return showDialog<void>(
+    return showDeskDialog<void>(
       context: context,
       builder: (dialog) => StatefulBuilder(
         builder: (context, refresh) {
           final rows = issuesOnly ? missed : all;
-          return AlertDialog(
+          return DeskDialog(
             title: Text(stopped ? '已停止导入' : '导入结果'),
             content: SizedBox(
               width: 490,
@@ -443,7 +444,7 @@ class _ImportViewState extends State<ImportView> {
           );
   }
 
-  void details(ResourceItem item) => showDialog<void>(
+  void details(ResourceItem item) => showDeskDialog<void>(
     context: context,
     builder: (_) =>
         ResourceDetails(item: item, library: widget.library, queue: queue),
@@ -678,7 +679,7 @@ class _ImportViewState extends State<ImportView> {
                     child: items == null
                         ? Center(
                             child: error == null
-                                ? const CircularProgressIndicator()
+                                ? const SizedBox.shrink()
                                 : TextButton(
                                     onPressed: reload,
                                     child: const Text('重试'),

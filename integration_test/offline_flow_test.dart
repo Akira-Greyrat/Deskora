@@ -121,8 +121,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('模拟预览'), findsOneWidget);
-    expect(find.text('潮汐'), findsOneWidget);
+    expect(find.text('模拟预览'), findsNothing);
+    expect(tester.widget<ImePreview>(find.byType(ImePreview)).name, '潮汐');
 
     final desktop = _Desktop();
     final host = Host(

@@ -9,6 +9,7 @@ import '../library/store.dart';
 import '../packages/format.dart';
 import '../shell/controls.dart';
 import '../shell/desktop.dart';
+import '../shell/dialog.dart';
 import '../shell/workspace.dart';
 import 'module.dart';
 
@@ -45,7 +46,7 @@ class _WallpaperEditorState extends State<WallpaperEditor>
     _revision++;
   }
 
-  late final gallery = widget.library?.catalog(kind: 'image');
+  late var gallery = widget.library?.catalog(kind: 'image');
   @override
   void dispose() {
     name.dispose();
@@ -56,7 +57,7 @@ class _WallpaperEditorState extends State<WallpaperEditor>
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
   Future<void> navigate(String page) async {
-    if (page != '其他美化' && await leave() && mounted) widget.onNavigate(page);
+    if (page != '桌面背景' && await leave() && mounted) widget.onNavigate(page);
   }
 
   @override
@@ -83,18 +84,10 @@ class _WallpaperEditorState extends State<WallpaperEditor>
       final rows = await widget.library!.versions('wallpaper');
       if (!mounted) return;
       if (rows.isEmpty) return notice('还没有保存的壁纸版本');
-      final row = await showDialog<Map<String, Object?>>(
-        context: context,
-        builder: (ctx) => SimpleDialog(
-          title: const Text('打开壁纸版本'),
-          children: [
-            for (final row in rows)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, row),
-                child: Text('${row["name"]}  ·  #${row["id"]}'),
-              ),
-          ],
-        ),
+      final row = await DeskDialog.choose<Map<String, Object?>>(
+        context,
+        '打开壁纸版本',
+        {for (final row in rows) row: '${row["name"]}  ·  #${row["id"]}'},
       );
       if (row == null || !mounted || !await leave()) return;
       final data = WallpaperModule().parse(
@@ -175,7 +168,7 @@ class _WallpaperEditorState extends State<WallpaperEditor>
                     width: 4,
                     color: i == selected ? ocean : Colors.white70,
                   ),
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 child: id == null
                     ? Stack(
@@ -197,7 +190,7 @@ class _WallpaperEditorState extends State<WallpaperEditor>
             const SizedBox(height: 6),
             Text(
               '屏幕 $i${i == selected ? "  ·  编辑中" : ""}',
-              style: const TextStyle(color: ocean, fontWeight: FontWeight.w600),
+              style: const TextStyle(color: ocean, fontWeight: FontWeight.bold),
             ),
           ],
         ),
@@ -207,8 +200,8 @@ class _WallpaperEditorState extends State<WallpaperEditor>
 
   @override
   Widget build(BuildContext context) => Workspace(
-    title: '桌面壁纸',
-    active: '其他美化',
+    title: '桌面背景',
+    active: '桌面背景',
     settingsTitle: '壁纸设置',
     onNavigate: navigate,
     settings: SettingsPane([
@@ -216,7 +209,8 @@ class _WallpaperEditorState extends State<WallpaperEditor>
         '屏幕与布局',
         FLucideIcons.monitor,
         Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: Controls.settingsGap,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Controls.select(
               {
@@ -231,7 +225,7 @@ class _WallpaperEditorState extends State<WallpaperEditor>
                 _edit();
               }),
             ),
-            const SizedBox(height: 12),
+
             Controls.select(
               const {'填充': 'fill', '适应': 'fit', '拉伸': 'stretch'},
               fit,
@@ -240,7 +234,7 @@ class _WallpaperEditorState extends State<WallpaperEditor>
                 _edit();
               }),
             ),
-            const SizedBox(height: 10),
+
             const Text('所有屏幕共用适配方式。预览采用 16∶9 逻辑屏幕，换机后需重新绑定。'),
           ],
         ),
@@ -249,13 +243,15 @@ class _WallpaperEditorState extends State<WallpaperEditor>
         '壁纸版本',
         FLucideIcons.layers,
         Column(
+          spacing: Controls.settingsGap,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextField(
               controller: name,
               decoration: const InputDecoration(labelText: '壁纸名称'),
               onChanged: (_) => _edit(),
             ),
-            const SizedBox(height: 12),
+
             FButton(onPress: ready ? save : null, child: const Text('保存壁纸')),
             TextButton(
               onPressed: widget.library == null ? null : open,
@@ -312,9 +308,25 @@ class _WallpaperEditorState extends State<WallpaperEditor>
                     ),
                   ),
                   TextButton.icon(
-                    onPressed: () => navigate('背景图库'),
+                    onPressed: () async {
+                      try {
+                        final id = await pickDesktopAsset(widget.library, [
+                          'jpg',
+                          'jpeg',
+                          'png',
+                        ]);
+                        if (!mounted || id == null) return;
+                        setState(() {
+                          gallery = widget.library?.catalog(kind: 'image');
+                          images[slot] = id;
+                          _edit();
+                        });
+                      } catch (_) {
+                        if (mounted) notice('导入失败，请检查文件格式。');
+                      }
+                    },
                     icon: const Icon(FLucideIcons.plus, size: 16),
-                    label: const Text('前往图库导入'),
+                    label: const Text('导入图片'),
                   ),
                 ],
               ),
@@ -342,7 +354,7 @@ class _WallpaperEditorState extends State<WallpaperEditor>
                         height: 80,
                         clipBehavior: Clip.antiAlias,
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(6),
                           border: Border.all(
                             width: 3,
                             color: item['id'] == images[slot]

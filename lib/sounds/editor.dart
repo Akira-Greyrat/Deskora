@@ -8,9 +8,10 @@ import '../library/store.dart';
 import '../packages/format.dart';
 import '../shell/controls.dart';
 import '../shell/desktop.dart';
+import '../shell/dialog.dart';
 import '../shell/workspace.dart';
-import 'module.dart';
 import '../windows/sounds_host.dart';
+import 'module.dart';
 
 class SoundEditor extends StatefulWidget {
   const SoundEditor({
@@ -83,7 +84,7 @@ class _SoundEditorState extends State<SoundEditor>
           .showSnackBar(SnackBar(content: Text(message)));
   Future<void> navigate(String page) async {
     player.stop();
-    if (page != '其他美化' && await leave() && mounted) widget.onNavigate(page);
+    if (page != '桌面背景' && await leave() && mounted) widget.onNavigate(page);
   }
 
   @override
@@ -97,7 +98,7 @@ class _SoundEditorState extends State<SoundEditor>
       if (current == revision) dirty = false;
       notice('已保存「$title」');
     } catch (_) {
-      if (mounted) notice('保存失败，请检查本地资源库。');
+      if (mounted) notice('保存失败，请检查本地存储。');
     }
   }
 
@@ -107,18 +108,10 @@ class _SoundEditorState extends State<SoundEditor>
       final rows = await widget.library!.versions('sounds');
       if (!mounted) return;
       if (rows.isEmpty) return notice('还没有保存的声音版本');
-      final row = await showDialog<Map<String, Object?>>(
-        context: context,
-        builder: (ctx) => SimpleDialog(
-          title: const Text('打开声音版本'),
-          children: [
-            for (final row in rows)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, row),
-                child: Text('${row["name"]}  ·  #${row["id"]}'),
-              ),
-          ],
-        ),
+      final row = await DeskDialog.choose<Map<String, Object?>>(
+        context,
+        '打开声音版本',
+        {for (final row in rows) row: '${row["name"]}  ·  #${row["id"]}'},
       );
       if (row == null || !mounted) return;
       final data = SoundModule().parse(
@@ -158,7 +151,7 @@ class _SoundEditorState extends State<SoundEditor>
   @override
   Widget build(BuildContext context) => Workspace(
     title: '系统声音',
-    active: '其他美化',
+    active: '桌面背景',
     settingsTitle: '声音设置',
     onNavigate: navigate,
     settings: SettingsPane([
@@ -166,19 +159,28 @@ class _SoundEditorState extends State<SoundEditor>
         '事件分配',
         FLucideIcons.music,
         Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: Controls.settingsGap,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
               '已选择 ${selected.length} 个事件',
-              style: const TextStyle(color: ocean, fontWeight: FontWeight.bold),
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 8),
-            const Text('选择无声、系统默认或资源库中的 WAV。设为「保持原样」可取消分配。'),
+
+            const Text('选择无声、系统默认或已导入的 WAV。设为「保持原样」可取消分配。'),
             if (clips.isEmpty)
               TextButton.icon(
-                onPressed: () => navigate('资源库'),
+                onPressed: () async {
+                  try {
+                    final id = await pickDesktopAsset(widget.library, ['wav']);
+                    if (!mounted || id == null) return;
+                    await load();
+                  } catch (_) {
+                    if (mounted) notice('导入失败，请检查文件格式。');
+                  }
+                },
                 icon: const Icon(FLucideIcons.folder),
-                label: const Text('去资源库导入 WAV'),
+                label: const Text('导入 WAV'),
               ),
           ],
         ),
@@ -187,13 +189,15 @@ class _SoundEditorState extends State<SoundEditor>
         '声音版本',
         FLucideIcons.layers,
         Column(
+          spacing: Controls.settingsGap,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextField(
               controller: name,
               onChanged: (_) => edit(),
               decoration: const InputDecoration(labelText: '声音名称'),
             ),
-            const SizedBox(height: 12),
+
             FButton(
               onPress: selected.isNotEmpty && widget.library != null
                   ? save
@@ -227,16 +231,15 @@ class _SoundEditorState extends State<SoundEditor>
         children: [
           Row(
             children: [
-              const Icon(FLucideIcons.music, color: ocean),
+              Icon(
+                FLucideIcons.music,
+                color: Theme.of(context).colorScheme.primary,
+              ),
               const SizedBox(width: 10),
               const Expanded(
                 child: Text(
                   '事件音效',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.bold,
-                    color: ink,
-                  ),
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
                 ),
               ),
               TextButton.icon(
@@ -256,25 +259,25 @@ class _SoundEditorState extends State<SoundEditor>
   Widget row(String key, String label) {
     final value = selected[key] ?? 'keep';
     final assigned = value != 'keep';
+    final colors = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: assigned ? Colors.white : Colors.white70,
-        borderRadius: BorderRadius.circular(12),
+        color: assigned
+            ? colors.primary.withValues(alpha: .07)
+            : colors.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(6),
       ),
       child: Row(
         children: [
           Icon(
             value == 'silent' ? FLucideIcons.volumeX : FLucideIcons.bell,
             size: 18,
-            color: assigned ? ocean : slate,
+            color: assigned ? colors.primary : colors.onSurfaceVariant,
           ),
           const SizedBox(width: 10),
-          Expanded(
-            flex: 2,
-            child: Text(label, style: const TextStyle(color: ink)),
-          ),
+          Expanded(flex: 2, child: Text(label)),
           Expanded(
             flex: 3,
             child: Controls.select<String>(

@@ -26,7 +26,7 @@ const _imeFields = {
 const _image = {'png', 'jpg', 'jpeg'};
 const _fields = {
   'ime': _imeFields,
-  'cursor': {'roles'},
+  'cursor': {'roles', 'image', 'size'},
   'wallpaper': {'images', 'fit'},
   'icons': {'targets'},
   'colors': {'systemDark', 'appsDark', 'accent', 'transparency'},
@@ -377,6 +377,14 @@ Map<String, Object?> _checkConfig(
           return value;
         }
       case 'size':
+        if (id == 'cursor') {
+          if (value is int && value >= 32 && value <= 128 && value % 16 == 0) {
+            return value;
+          }
+          _invalid('指针尺寸无效');
+        }
+        continue fontSize;
+      fontSize:
       case 'font':
         if (value is num && value.isFinite && value >= 0 && value <= 100) {
           return value;

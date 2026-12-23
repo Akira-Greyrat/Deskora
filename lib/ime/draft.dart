@@ -6,14 +6,7 @@ import 'package:path/path.dart' as p;
 import '../library/store.dart';
 import '../packages/bundle.dart';
 
-const templates = {
-  '晴屿听潮': ('assets/coast.jpg', '#2B558A'),
-  '远山青黛': ('assets/mountain.png', '#34675E'),
-  '樱落春风': ('assets/sakura.png', '#A04564'),
-  '星河入梦': ('assets/night.png', '#454780'),
-  '竹影清风': ('assets/bamboo.png', '#42622D'),
-  '落日余晖': ('assets/sunset.png', '#A64D32'),
-};
+const templates = {'晴屿听潮': ('assets/coast.jpg', '#2B558A')};
 
 class ImeDraft {
   ImeDraft._(
@@ -33,11 +26,7 @@ class ImeDraft {
 
   factory ImeDraft.template(String name) {
     final (path, highlight) = templates[name]!;
-    return ImeDraft.fromMap({
-      'image': path,
-      'highlight': highlight,
-      if (path.endsWith('night.png')) 'shade': 68,
-    });
+    return ImeDraft.fromMap({'image': path, 'highlight': highlight});
   }
 
   factory ImeDraft.fromMap(Map<String, Object?> data) {

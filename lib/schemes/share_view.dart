@@ -13,6 +13,7 @@ import '../library/store.dart';
 import '../packages/format.dart';
 import '../shell/controls.dart';
 import '../shell/desktop.dart';
+import '../shell/dialog.dart';
 import '../shell/workspace.dart';
 import 'bindings.dart';
 import 'composer.dart';
@@ -54,15 +55,6 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
   Map<String, String> monitors = {};
   int? version;
   bool busy = false, hover = false;
-
-  @override
-  void initState() {
-    super.initState();
-    run(() async {
-      final versions = await library.versions('scheme');
-      if (versions.isNotEmpty) await open(versions.first['id'] as int);
-    });
-  }
 
   @override
   void dispose() {
@@ -165,18 +157,10 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
       );
       return null;
     }
-    return showDialog<Map<String, Object?>>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: Text(kind == 'scheme' ? '打开方案版本' : '选择${label(kind)}版本'),
-        children: [
-          for (final row in rows)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, row),
-              child: Text('${row["name"]}  ·  #${row["id"]}'),
-            ),
-        ],
-      ),
+    return DeskDialog.choose<Map<String, Object?>>(
+      context,
+      kind == 'scheme' ? '打开方案版本' : '选择${label(kind)}版本',
+      {for (final row in rows) row: '${row["name"]}  ·  #${row["id"]}'},
     );
   }
 
@@ -235,11 +219,10 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
       bytes += await library.resolve(id).length();
     }
     if (!mounted) return;
-    final accepted = await showDialog<bool>(
+    final accepted = await showDeskDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => DeskDialog(
         title: const Text('导出方案包'),
-        scrollable: true,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -257,7 +240,7 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
                 ].join('\n'),
               ),
             const SizedBox(height: 14),
-            const Text('仅导出已勾选的内容。本机绑定与还原记录不会随包分享。'),
+            const Text('仅导出已勾选的内容。本机路径和备份不会随包分享。'),
             if (b.modules['ime']?['image'] != null ||
                 b.modules.containsKey('wallpaper'))
               const Text(
@@ -271,8 +254,8 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
             onPressed: () => Navigator.pop(ctx),
             child: const Text('取消'),
           ),
-          FButton(
-            onPress: () => Navigator.pop(ctx, true),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
             child: const Text('选择保存位置'),
           ),
         ],
@@ -318,18 +301,10 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
     if (key.startsWith('screen')) {
       refreshScreens();
       if (monitors.isEmpty) return notice('没有可用的显示器，请连接后重试。');
-      target = await showDialog<String>(
-        context: context,
-        builder: (ctx) => SimpleDialog(
-          title: Text('为${bindingLabel(key)}选择显示器'),
-          children: [
-            for (final e in monitors.entries)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, e.key),
-                child: Text(e.value),
-              ),
-          ],
-        ),
+      target = await DeskDialog.choose<String>(
+        context,
+        '为${bindingLabel(key)}选择显示器',
+        monitors,
       );
       if (target != null &&
           paths.entries.any((e) => e.key != key && e.value == target)) {
@@ -382,7 +357,7 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
             Expanded(
               child: Text(
                 bindingLabel(key),
-                style: const TextStyle(fontWeight: FontWeight.w600),
+                style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
             TextButton(
@@ -399,21 +374,24 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
         ),
         Text(
           description ?? (value == null ? '尚未绑定，将跳过' : '目标已失效，请重新绑定'),
-          style: const TextStyle(color: slate, fontSize: 12),
+          style: const TextStyle(fontSize: 12),
         ),
       ],
     );
   }
 
   Widget module(String id) {
+    final colors = Theme.of(context).colorScheme;
     final chosen = selected.contains(id);
     final config = data[id];
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: chosen ? const Color(0xffeaf1f6) : Colors.white60,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: chosen ? sky : Colors.black12),
+        color: chosen ? colors.primary.withValues(alpha: .07) : colors.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: chosen ? colors.primary : colors.outlineVariant,
+        ),
       ),
       child: Row(
         children: [
@@ -437,7 +415,7 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
                     });
                   },
           ),
-          Icon(_features[id]!.$1, size: 19, color: slate),
+          Icon(_features[id]!.$1, size: 19, color: colors.onSurfaceVariant),
           const SizedBox(width: 10),
           Expanded(
             child: Padding(
@@ -449,14 +427,14 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
                     [label(id), ?sources[id]].join('  ·  '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   if (config != null)
                     Text(
                       moduleSummary(id, config),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: slate),
+                      style: const TextStyle(fontSize: 12),
                     ),
                 ],
               ),
@@ -504,6 +482,7 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
             '方案版本',
             FLucideIcons.layers,
             Column(
+              spacing: Controls.settingsGap,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TextField(
@@ -515,12 +494,12 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
                     isDense: true,
                   ),
                 ),
-                const SizedBox(height: 10),
+
                 Text(
                   '${version == null ? "新建方案" : "版本 #$version"}${dirty ? " · 未保存" : ""}',
-                  style: const TextStyle(color: slate, fontSize: 12),
+                  style: const TextStyle(fontSize: 12),
                 ),
-                const SizedBox(height: 10),
+
                 FButton(
                   onPress: ready ? save : null,
                   child: const Text('保存版本'),
@@ -536,22 +515,23 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
             '应用与分享',
             FLucideIcons.share2,
             Column(
+              spacing: Controls.settingsGap,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 FButton(
                   onPress: ready ? review : null,
                   child: const Text('预览变更'),
                 ),
-                const SizedBox(height: 8),
+
                 OutlinedButton.icon(
                   onPressed: ready ? share : null,
                   icon: const Icon(FLucideIcons.download, size: 16),
                   label: const Text('导出方案包'),
                 ),
-                const SizedBox(height: 6),
+
                 const Text(
                   '保存、导出与预检仅包含勾选项。未选项目保留本机设置。',
-                  style: TextStyle(fontSize: 12, color: slate),
+                  style: TextStyle(fontSize: 12),
                 ),
               ],
             ),
@@ -561,11 +541,12 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
               '本机绑定',
               FLucideIcons.monitor,
               Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: Controls.settingsGap,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
                     '只记录在本机，换机后请重新绑定。',
-                    style: TextStyle(fontSize: 12, color: slate),
+                    style: TextStyle(fontSize: 12),
                   ),
                   for (final key in slots) binding(key),
                 ],
@@ -584,17 +565,14 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
                   vertical: 6,
                 ),
                 decoration: BoxDecoration(
-                  color: hover ? sky : paper,
-                  borderRadius: BorderRadius.circular(13),
+                  color: hover
+                      ? Theme.of(context).colorScheme.primaryContainer
+                      : Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 child: Row(
                   children: [
-                    const Expanded(
-                      child: Text(
-                        '拖入 .zyscheme 方案包',
-                        style: TextStyle(color: ink),
-                      ),
-                    ),
+                    const Expanded(child: Text('拖入 .zyscheme 方案包')),
                     TextButton.icon(
                       onPressed: busy ? null : receive,
                       icon: const Icon(FLucideIcons.fileUp, size: 16),
@@ -603,14 +581,13 @@ class _ShareState extends State<ShareView> with DesktopDraft<ShareView> {
                   ],
                 ),
               ),
-              if (busy) const LinearProgressIndicator(),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 child: Text(
                   '方案内容   ${selected.length} / 6',
                   style: const TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
               ),

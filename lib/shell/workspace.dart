@@ -7,6 +7,8 @@ import 'package:forui/forui.dart';
 
 import 'controls.dart';
 import 'window.dart';
+import 'preferences.dart';
+import 'preferences_page.dart';
 
 class PaneState {
   PaneState.forWidth(double width)
@@ -51,18 +53,11 @@ class Workspace extends StatefulWidget {
 }
 
 const _entries = {
-  '我的方案': FLucideIcons.layers,
-  '资源库': FLucideIcons.library,
-  '输入法皮肤': FLucideIcons.keyboard,
-  '我的皮肤': FLucideIcons.copy,
-  '灵感模板': FLucideIcons.layoutGrid,
-  '我的收藏': FLucideIcons.heart,
-  '背景图库': FLucideIcons.images,
   '鼠标指针': FLucideIcons.mousePointer2,
-  '其他美化': FLucideIcons.sparkles,
-  '还原记录': FLucideIcons.history,
+  '输入法皮肤': FLucideIcons.keyboard,
+  '桌面背景': FLucideIcons.image,
+  '我的方案': FLucideIcons.layers,
 };
-const _cream = Color(0xfff7f4ec);
 
 class _WorkspaceState extends State<Workspace>
     with SingleTickerProviderStateMixin {
@@ -78,10 +73,10 @@ class _WorkspaceState extends State<Workspace>
     for (final name in _entries.keys) name: FocusNode(debugLabel: name),
   };
   final focusButton = FocusNode(debugLabel: '专注预览');
-  final panelButton = FocusNode(debugLabel: '展开设置');
+  final panelButton = FocusNode(debugLabel: '右侧设置栏');
   final panelScope = FocusScopeNode();
-  final shortcuts = <String, FocusNode>{};
-  FocusNode? launcher;
+  bool preferencesOpen = false;
+  int? lastRail, lastPanel;
   final closed = <String>{};
   bool grain = true;
   int? bucket;
@@ -91,21 +86,36 @@ class _WorkspaceState extends State<Workspace>
   void didChangeDependencies() {
     super.didChangeDependencies();
     choices ??= DesktopWindow.choicesOf(context);
-    grain = choices?.grain ?? grain;
+    final prefs = PreferenceScope.of(context);
+    grain = prefs?.get(Preference.grain) ?? true;
+    final rail = prefs?.get(Preference.rail) ?? 0;
+    final panel = prefs?.get(Preference.panel) ?? 0;
+    final railChanged = lastRail != null && rail != lastRail;
+    final panelChanged = lastPanel != null && panel != lastPanel;
+    if (railChanged) choices?.rail.clear();
+    if (panelChanged) choices?.collapsed.clear();
+    lastRail = rail;
+    lastPanel = panel;
     final width = MediaQuery.sizeOf(context).width;
     final next = width < 880
         ? 0
         : width < 1030
         ? 1
         : 2;
-    if (next != bucket) {
+    if (next != bucket || railChanged || panelChanged) {
       final state = PaneState.forWidth(width);
       if (bucket != null) {
         state.focus(panes.focused);
-        if (state.overlay == panes.overlay) state.collapsed = panes.collapsed;
+        if (!panelChanged && state.overlay == panes.overlay) {
+          state.collapsed = panes.collapsed;
+        }
       }
-      state.rail = choices?.rail[next] ?? state.rail;
-      state.collapsed = choices?.collapsed[next] ?? state.collapsed;
+      state.rail =
+          choices?.rail[next] ??
+          (rail == 0 || next == 0 ? state.rail : rail == 1);
+      state.collapsed =
+          choices?.collapsed[next] ??
+          (panel == 0 || state.overlay ? state.collapsed : panel == 1);
       panes = state;
       railController.value = state.rail ? 0 : 1;
       bucket = next;
@@ -118,7 +128,6 @@ class _WorkspaceState extends State<Workspace>
     for (final node in [
       panelScope,
       ...nodes.values,
-      ...shortcuts.values,
       focusButton,
       panelButton,
     ]) {
@@ -139,29 +148,29 @@ class _WorkspaceState extends State<Workspace>
     focusButton.requestFocus();
   }
 
-  void toggleSettings([String? name]) {
+  void toggleSettings() {
     setState(() {
       panes.collapsed = !panes.collapsed;
       if (!panes.overlay) choices?.collapsed[bucket!] = panes.collapsed;
-      if (name != null) closed.remove(name);
     });
-    if (!panes.collapsed) launcher = shortcuts[name];
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final target = panes.collapsed ? launcher : null;
-      if (target != null && target.context != null) {
-        target.requestFocus();
+      if (panes.overlay && !panes.collapsed) {
+        panelScope.requestFocus();
       } else {
-        if (panes.overlay && !panes.collapsed) {
-          panelScope.requestFocus();
-        } else {
-          panelButton.requestFocus();
-        }
+        panelButton.requestFocus();
       }
     });
   }
 
+  void togglePreferences() =>
+      setState(() => preferencesOpen = !preferencesOpen);
+
   void navigate(String label) {
+    if (preferencesOpen) {
+      togglePreferences();
+      if (label == widget.active) return;
+    }
     if (widget.onNavigate != null) {
       widget.onNavigate!(label);
       return;
@@ -186,18 +195,22 @@ class _WorkspaceState extends State<Workspace>
   });
 
   Widget navItem(String name, IconData icon, {VoidCallback? press}) {
-    final active = name == widget.active;
+    final active = name == (preferencesOpen ? '偏好设置' : widget.active);
     final button = TextButton(
       key: ValueKey(name),
       focusNode: nodes[name],
       onPressed: press ?? () => navigate(name),
       style: TextButton.styleFrom(
-        foregroundColor: active ? ocean : ink,
-        backgroundColor: active ? null : Colors.white38,
+        foregroundColor: active
+            ? Theme.of(context).colorScheme.primary
+            : Theme.of(context).colorScheme.onSurface,
+        backgroundColor: active
+            ? Theme.of(context).colorScheme.surface
+            : Theme.of(context).colorScheme.surface.withValues(alpha: .38),
         padding: EdgeInsets.zero,
         minimumSize: Size.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
       ),
       child: Row(
         children: [
@@ -206,7 +219,7 @@ class _WorkspaceState extends State<Workspace>
             child: Icon(
               icon,
               size: 19,
-              semanticLabel: panes.rail ? name : null,
+              semanticLabel: preferencesOpen || panes.rail ? name : null,
             ),
           ),
           Expanded(
@@ -214,11 +227,11 @@ class _WorkspaceState extends State<Workspace>
               child: FadeTransition(
                 opacity: reveal,
                 child: ExcludeSemantics(
-                  excluding: panes.rail,
+                  excluding: preferencesOpen || panes.rail,
                   child: OverflowBox(
                     alignment: Alignment.centerLeft,
-                    minWidth: 156,
-                    maxWidth: 156,
+                    minWidth: 153,
+                    maxWidth: 153,
                     child: Padding(
                       padding: const EdgeInsets.only(left: 7),
                       child: Row(
@@ -234,7 +247,15 @@ class _WorkspaceState extends State<Workspace>
                             ),
                           ),
                           if (active)
-                            const Icon(FLucideIcons.circleDot, size: 12),
+                            Container(
+                              width: 6,
+                              height: 6,
+                              margin: const EdgeInsets.only(right: 8),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context).colorScheme.primary,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -250,42 +271,15 @@ class _WorkspaceState extends State<Workspace>
       selected: active,
       child: Container(
         height: 42,
-        margin: EdgeInsets.fromLTRB(8, 3, active ? 0 : 8, 3),
-        child: CustomPaint(
-          painter: active ? const _Tab() : null,
-          child: Controls.tip(name, button),
-        ),
+        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        child: Controls.tip(name, button),
       ),
     );
   }
 
-  Widget heading(String name) => SizedBox(
-    height: 29,
-    width: double.infinity,
-    child: Stack(
-      alignment: Alignment.centerLeft,
-      children: [
-        FadeTransition(
-          opacity: ReverseAnimation(reveal),
-          child: const Padding(
-            padding: EdgeInsets.only(left: 17),
-            child: SizedBox(width: 22, child: Divider(color: Colors.black26)),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(left: 19),
-          child: FadeTransition(
-            opacity: reveal,
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.clip,
-              style: const TextStyle(fontSize: 12, color: Color(0xff344e66)),
-            ),
-          ),
-        ),
-      ],
-    ),
+  Widget utility(String label, IconData icon) => KeyedSubtree(
+    key: ValueKey(label),
+    child: Controls.action(label, icon, () => navigate(label)),
   );
 
   Widget navigation() => Column(
@@ -299,15 +293,7 @@ class _WorkspaceState extends State<Workspace>
             padding: const EdgeInsets.only(top: 4, bottom: 12),
             child: Column(
               children: [
-                for (final e in _entries.entries) ...[
-                  if (['我的方案', '输入法皮肤', '鼠标指针'].contains(e.key))
-                    heading(switch (e.key) {
-                      '我的方案' => '工作台',
-                      '输入法皮肤' => '皮肤编辑器',
-                      _ => '系统外观',
-                    }),
-                  navItem(e.key, e.value),
-                ],
+                for (final e in _entries.entries) navItem(e.key, e.value),
               ],
             ),
           ),
@@ -315,30 +301,27 @@ class _WorkspaceState extends State<Workspace>
       ),
       Padding(
         padding: const EdgeInsets.only(bottom: 9),
-        child: Controls.popover(
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: SizedBox(
-              width: 170,
-              child: Controls.toggle(
-                '纸张纹理',
-                grain,
-                (value) => setState(() {
-                  grain = value;
-                  choices?.grain = value;
-                }),
-              ),
-            ),
-          ),
-          (toggle) =>
-              navItem('偏好设置', FLucideIcons.slidersHorizontal, press: toggle),
+        child: navItem(
+          '偏好设置',
+          FLucideIcons.slidersHorizontal,
+          press: togglePreferences,
         ),
       ),
     ],
   );
 
   Widget bar(bool modal) => TitleStrip(
-    menu: panes.focused
+    menu: preferencesOpen
+        ? SizedBox(
+            width: 56,
+            height: titleHeight,
+            child: Controls.action(
+              "返回",
+              FLucideIcons.arrowLeft,
+              togglePreferences,
+            ),
+          )
+        : panes.focused
         ? null
         : SizedBox(
             width: 56,
@@ -357,100 +340,86 @@ class _WorkspaceState extends State<Workspace>
               ),
             ),
           ),
-    panel: panes.focused
+    panel: panes.focused || preferencesOpen
         ? null
-        : SizedBox(
-            width: 43,
-            height: 34,
-            child: Controls.action(
-              panes.collapsed ? '展开设置' : '收起设置',
-              panes.collapsed
-                  ? FLucideIcons.panelRightOpen
-                  : FLucideIcons.panelRightClose,
-              toggleSettings,
-              focusNode: panelButton,
-              onEscape: modal ? toggleSettings : null,
-            ),
-          ),
-  );
-
-  Widget rightPane(double width) {
-    final small = panes.collapsed;
-    final settings = widget.settings;
-    return Container(
-      key: const ValueKey("settings-panel"),
-      width: width,
-      decoration: const BoxDecoration(
-        color: _cream,
-        border: Border(left: BorderSide(color: Colors.black12)),
-      ),
-      padding: EdgeInsets.symmetric(horizontal: small ? 3 : 20, vertical: 18),
-      child: Column(
-        children: [
-          if (!small) ...[
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                widget.settingsTitle,
-                maxLines: 1,
-                overflow: .ellipsis,
-                style: const TextStyle(fontSize: 18, fontWeight: .bold),
-              ),
-            ),
-            const Divider(height: 28, color: Colors.black12),
-          ],
-          Expanded(
-            child: SingleChildScrollView(
-              primary: false,
-              child: Stack(
-                children: [
-                  if (small && settings is SettingsPane)
-                    Column(
-                      children: [
-                        for (final group in settings.groups)
-                          Controls.action(
-                            group.title,
-                            group.icon,
-                            () => toggleSettings(group.title),
-                            focusNode: shortcuts.putIfAbsent(
-                              group.title,
-                              () => FocusNode(debugLabel: group.title),
-                            ),
-                          ),
-                      ],
+        : Padding(
+            padding: const EdgeInsets.only(right: 3),
+            child: SizedBox(
+              width: 40,
+              height: 34,
+              child: Controls.tip(
+                panes.collapsed ? '展开设置' : '收起设置',
+                CallbackShortcuts(
+                  bindings: {
+                    if (modal)
+                      const SingleActivator(LogicalKeyboardKey.escape):
+                          toggleSettings,
+                  },
+                  child: IconButton(
+                    focusNode: panelButton,
+                    style: IconButton.styleFrom(
+                      shape: const LinearBorder(),
+                      padding: EdgeInsets.zero,
+                      hoverColor: Colors.black.withValues(alpha: .06),
                     ),
-                  _HiddenPane(
-                    offstage: small,
-                    child: SizedBox(
-                      width: small ? 0 : null,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: SizedBox(
-                          width: small ? 260 : width - 41,
-                          child: settings is SettingsPane
-                              ? SettingsPane(settings.groups)
-                              : settings,
+                    onPressed: toggleSettings,
+                    icon: Semantics(
+                      label: panes.collapsed ? '展开设置' : '收起设置',
+                      expanded: !panes.collapsed,
+                      child: CustomPaint(
+                        size: const Size.square(18),
+                        painter: _PanelIcon(
+                          !panes.collapsed,
+                          Theme.of(context).colorScheme,
                         ),
                       ),
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
-        ],
+  );
+
+  Widget rightPane(double width) => Container(
+    key: const ValueKey("settings-panel"),
+    width: width,
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surface,
+      border: Border(
+        left: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
       ),
-    );
-  }
+    ),
+    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.settingsTitle,
+          maxLines: 1,
+          overflow: .ellipsis,
+          style: const TextStyle(fontSize: 17, fontWeight: .bold),
+        ),
+        const Divider(height: 26),
+        Expanded(
+          child: SingleChildScrollView(primary: false, child: widget.settings),
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final modal = panes.overlay && !panes.collapsed && !panes.focused;
+    final modal =
+        !preferencesOpen && panes.overlay && !panes.collapsed && !panes.focused;
     panelScope.traversalEdgeBehavior = modal
         ? TraversalEdgeBehavior.closedLoop
         : TraversalEdgeBehavior.parentScope;
-    final right = panes.collapsed ? 56.0 : min(320.0, size.width - 32);
+    final right = min(320.0, size.width - 32);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
     final padding = size.width > 1300 ? 30.0 : 18.0;
     // The ticker moves the split, while only render objects that change
     // size or opacity need updating. Keep buttons and the editor subtree.
@@ -460,61 +429,80 @@ class _WorkspaceState extends State<Workspace>
     );
     final content = ClipRRect(
       borderRadius: BorderRadius.only(
-        topLeft: Radius.circular(panes.focused ? 0 : 16),
+        topLeft: Radius.circular(panes.focused ? 0 : 9),
       ),
       child: ExcludeFocus(
         excluding: modal,
         child: ColoredBox(
-          color: _cream,
+          color: Theme.of(context).colorScheme.surface,
           child: Stack(
             children: [
               Positioned.fill(
-                right: panes.focused
-                    ? 0
-                    : modal
-                    ? 56
-                    : right,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(padding, 14, padding, padding),
-                  child: Column(
-                    children: [
-                      Row(
+                // The overlay never reserves editor width, including the
+                // first frame after a window or display scale change.
+                child: AnimatedPadding(
+                  duration: panes.overlay ? Duration.zero : duration,
+                  curve: Curves.easeInOutCubic,
+                  padding: EdgeInsets.only(
+                    right: panes.focused || panes.overlay || panes.collapsed
+                        ? 0
+                        : right,
+                  ),
+                  child: _HiddenPane(
+                    offstage: preferencesOpen,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        padding,
+                        14,
+                        padding,
+                        padding,
+                      ),
+                      child: Column(
                         children: [
-                          Expanded(
-                            child: Controls.tip(
-                              widget.title,
-                              Text(
-                                widget.title,
-                                maxLines: 1,
-                                overflow: .ellipsis,
-                                style: TextStyle(
-                                  fontSize: size.width > 1200 ? 25 : 20,
-                                  fontWeight: .bold,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Controls.tip(
+                                  widget.title,
+                                  Text(
+                                    widget.title,
+                                    maxLines: 1,
+                                    overflow: .ellipsis,
+                                    style: TextStyle(
+                                      fontSize: size.width > 1200 ? 22 : 20,
+                                      fontWeight: .bold,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
+                              ...widget.actions,
+                              if (widget.onNavigate != null &&
+                                  widget.active == '输入法皮肤') ...[
+                                utility('我的皮肤', FLucideIcons.copy),
+                                utility('灵感模板', FLucideIcons.layoutGrid),
+                              ],
+                              Controls.action(
+                                panes.focused ? '退出专注' : '专注预览',
+                                panes.focused
+                                    ? FLucideIcons.minimize
+                                    : FLucideIcons.maximize,
+                                toggleFocus,
+                                focusNode: focusButton,
+                                onEscape: panes.focused ? toggleFocus : null,
+                              ),
+                            ],
                           ),
-                          ...widget.actions,
-                          Controls.action(
-                            panes.focused ? '退出专注' : '专注预览',
-                            panes.focused
-                                ? FLucideIcons.minimize
-                                : FLucideIcons.maximize,
-                            toggleFocus,
-                            focusNode: focusButton,
-                            onEscape: panes.focused ? toggleFocus : null,
-                          ),
+                          const SizedBox(height: 14),
+                          Expanded(child: widget.child),
                         ],
                       ),
-                      const SizedBox(height: 14),
-                      Expanded(child: widget.child),
-                    ],
+                    ),
                   ),
                 ),
               ),
-              // Anchor the texture to the right edge so the grain
-              // stays still while navigation slides.
-              if (grain)
+              if (preferencesOpen)
+                Positioned.fill(child: const PreferencesPage()),
+              if (grain && !preferencesOpen)
                 Positioned(
                   top: 0,
                   right: 0,
@@ -531,7 +519,9 @@ class _WorkspaceState extends State<Workspace>
       backgroundColor: Colors.transparent,
       body: CallbackShortcuts(
         bindings: {
-          if (!modal) ...widget.keyBindings,
+          if (!modal && !preferencesOpen) ...widget.keyBindings,
+          if (preferencesOpen)
+            const SingleActivator(LogicalKeyboardKey.escape): togglePreferences,
           if (modal || panes.focused)
             const SingleActivator(LogicalKeyboardKey.escape): modal
                 ? toggleSettings
@@ -539,17 +529,11 @@ class _WorkspaceState extends State<Workspace>
         },
         child: Focus(
           autofocus: true,
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color(0xd3dcebf0),
-                  Color(0xb882c7dd),
-                  Color(0xdf537ca3),
-                ],
-              ),
+          child: ColoredBox(
+            color: Theme.of(context).colorScheme.surface.withValues(
+              alpha: Theme.of(context).brightness == Brightness.dark
+                  ? .82
+                  : .12,
             ),
             child: Column(
               children: [
@@ -558,14 +542,19 @@ class _WorkspaceState extends State<Workspace>
                   child: AnimatedBuilder(
                     animation: reveal,
                     child: _HiddenPane(
-                      offstage: panes.focused,
-                      child: FocusScope(
-                        node: panelScope,
-                        child: rightPane(right),
+                      offstage: panes.focused || preferencesOpen,
+                      child: ExcludeFocus(
+                        excluding: panes.collapsed,
+                        child: FocusScope(
+                          node: panelScope,
+                          child: rightPane(right),
+                        ),
                       ),
                     ),
                     builder: (context, settings) {
-                      final width = 56 + 164 * reveal.value;
+                      final width = preferencesOpen
+                          ? 56.0
+                          : 56 + 164 * reveal.value;
                       return Stack(
                         fit: StackFit.expand,
                         children: [
@@ -591,7 +580,22 @@ class _WorkspaceState extends State<Workspace>
                             top: 0,
                             bottom: 0,
                             right: 0,
-                            child: settings!,
+                            child: TweenAnimationBuilder<double>(
+                              duration: duration,
+                              curve: Curves.easeInOutCubic,
+                              tween: Tween(end: panes.collapsed ? 1.0 : 0.0),
+                              child: IgnorePointer(
+                                ignoring: panes.collapsed,
+                                child: settings!,
+                              ),
+                              builder: (context, t, child) => _HiddenPane(
+                                offstage: t == 1,
+                                child: FractionalTranslation(
+                                  translation: Offset(t, 0),
+                                  child: child,
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       );
@@ -605,28 +609,6 @@ class _WorkspaceState extends State<Workspace>
       ),
     );
   }
-}
-
-class _Tab extends CustomPainter {
-  const _Tab();
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    final shape = Path()
-      ..moveTo(w, -16)
-      ..quadraticBezierTo(w, 0, w - 16, 0)
-      ..lineTo(16, 0)
-      ..quadraticBezierTo(0, 0, 0, 16)
-      ..lineTo(0, h - 16)
-      ..quadraticBezierTo(0, h, 16, h)
-      ..lineTo(w - 16, h)
-      ..quadraticBezierTo(w, h, w, h + 16)
-      ..close();
-    canvas.drawPath(shape, Paint()..color = _cream);
-  }
-
-  @override
-  bool shouldRepaint(_Tab oldDelegate) => false;
 }
 
 // One small, DPI-aware tile for the whole canvas. Do not regenerate the
@@ -705,6 +687,42 @@ class _HiddenPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ExcludeFocus(
     excluding: offstage,
-    child: Offstage(offstage: offstage, child: child),
+    child: TickerMode(
+      enabled: !offstage,
+      child: Offstage(offstage: offstage, child: child),
+    ),
   );
+}
+
+// Keep the outline fixed; the filled strip mirrors the visible settings pane.
+class _PanelIcon extends CustomPainter {
+  const _PanelIcon(this.open, this.colors);
+  final ColorScheme colors;
+  final bool open;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    if (open) {
+      canvas.drawRect(
+        const Rect.fromLTRB(15.5, 4, 21.5, 20),
+        Paint()..color = colors.primary.withValues(alpha: .45),
+      );
+    }
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.7
+      ..color = (open ? colors.primary : colors.onSurface);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(2, 3.5, 22, 20.5),
+        const Radius.circular(2),
+      ),
+      stroke,
+    );
+    canvas.drawLine(const Offset(15.5, 4), const Offset(15.5, 20), stroke);
+  }
+
+  @override
+  bool shouldRepaint(_PanelIcon oldDelegate) =>
+      open != oldDelegate.open || colors != oldDelegate.colors;
 }
