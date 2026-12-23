@@ -10,6 +10,7 @@ import '../packages/format.dart';
 import '../shell/controls.dart';
 import '../shell/desktop.dart';
 import '../shell/dialog.dart';
+import '../shell/resource_actions.dart';
 import '../shell/workspace.dart';
 import 'module.dart';
 
@@ -46,7 +47,48 @@ class _WallpaperEditorState extends State<WallpaperEditor>
     _revision++;
   }
 
-  late var gallery = widget.library?.catalog(kind: 'image');
+  late var gallery = widget.library == null ? null : _wallpapers();
+  Future<List<Map<String, Object?>>> _wallpapers() async {
+    final library = widget.library!;
+    final items = await library.catalog(kind: 'image');
+    final hidden = library.hiddenWallpapers;
+    return items.where((row) => !hidden.contains(row['id'])).toList();
+  }
+
+  bool removing = false;
+  Future<void> _remove(String id, String title) async {
+    if (removing) return;
+    removing = true;
+    try {
+      final selected = images.containsValue(id);
+      if (!await confirmRemoval(
+            context,
+            '壁纸',
+            title,
+            '${selected ? "将清除当前编辑中使用这张图片的屏幕选图。" : ""}'
+                '保留原始文件和已保存的方案、皮肤或套件正在使用的图片。',
+          ) ||
+          !mounted) {
+        return;
+      }
+      final deleted = await widget.library!.removeWallpaper(id);
+      if (!mounted) return;
+      setState(() {
+        gallery = _wallpapers();
+        if (images.containsValue(id)) {
+          images.removeWhere((_, value) => value == id);
+          _revision++;
+          dirty = images.isNotEmpty;
+        }
+      });
+      notice(deleted ? '已删除壁纸「$title」' : '已从壁纸列表移除，其他内容仍在使用这张图片。');
+    } catch (_) {
+      if (mounted) notice('删除失败，请检查本地资源和文件占用情况。');
+    } finally {
+      removing = false;
+    }
+  }
+
   @override
   void dispose() {
     name.dispose();
@@ -163,7 +205,9 @@ class _WallpaperEditorState extends State<WallpaperEditor>
               child: Container(
                 clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
-                  color: ink,
+                  color: id == null
+                      ? Theme.of(context).colorScheme.surfaceContainerHighest
+                      : ink,
                   border: Border.all(
                     width: 4,
                     color: i == selected ? ocean : Colors.white70,
@@ -171,18 +215,24 @@ class _WallpaperEditorState extends State<WallpaperEditor>
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: id == null
-                    ? Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Image.asset('assets/coast.jpg', fit: BoxFit.cover),
-                          const ColoredBox(color: Colors.black38),
-                          const Center(
-                            child: Text(
-                              '示例 · 待选图',
-                              style: TextStyle(color: Colors.white),
-                            ),
+                    ? Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                FLucideIcons.image,
+                                size: 32,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                              const SizedBox(height: 10),
+                              const Text('请从下方选择或导入壁纸'),
+                            ],
                           ),
-                        ],
+                        ),
                       )
                     : image(id),
               ),
@@ -190,7 +240,10 @@ class _WallpaperEditorState extends State<WallpaperEditor>
             const SizedBox(height: 6),
             Text(
               '屏幕 $i${i == selected ? "  ·  编辑中" : ""}',
-              style: const TextStyle(color: ocean, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.primary,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ],
         ),
@@ -316,8 +369,9 @@ class _WallpaperEditorState extends State<WallpaperEditor>
                           'png',
                         ]);
                         if (!mounted || id == null) return;
+                        widget.library!.showWallpaper(id);
                         setState(() {
-                          gallery = widget.library?.catalog(kind: 'image');
+                          gallery = _wallpapers();
                           images[slot] = id;
                           _edit();
                         });
@@ -335,8 +389,8 @@ class _WallpaperEditorState extends State<WallpaperEditor>
           GallerySliver(
             rows: gallery,
             empty: '图库暂无图片。导入 JPG 或 PNG 后，在这里为每块屏幕选图。',
-            maxWidth: 168,
-            height: 112,
+            maxWidth: 192,
+            height: 116,
             tile: (item) => Semantics(
               selected: item['id'] == images[slot],
               button: true,
@@ -364,10 +418,33 @@ class _WallpaperEditorState extends State<WallpaperEditor>
                         ),
                         child: image(item['id'] as String, thumb: true),
                       ),
-                      Text(
-                        item['name'] as String,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item['name'] as String,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          resourceAction(
+                            '打开文件所在位置',
+                            FLucideIcons.folderOpen,
+                            () => revealResources(context, widget.library!, [
+                              item['id'] as String,
+                            ]),
+                          ),
+                          resourceAction(
+                            '删除壁纸',
+                            FLucideIcons.trash2,
+                            () => _remove(
+                              item['id'] as String,
+                              item['name'] as String,
+                            ),
+                            destructive: true,
+                          ),
+                        ],
                       ),
                     ],
                   ),

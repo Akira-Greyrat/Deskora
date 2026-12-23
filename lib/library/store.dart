@@ -119,6 +119,12 @@ class Library {
             PRIMARY KEY (version_id, resource_id)
           );
           CREATE INDEX IF NOT EXISTS refs_by_resource ON refs(resource_id);
+          CREATE TABLE IF NOT EXISTS hidden_wallpapers (
+            resource_id TEXT PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE
+          );
+          CREATE TABLE IF NOT EXISTS hidden_cursor_schemes (
+            version_id INTEGER PRIMARY KEY REFERENCES versions(id) ON DELETE CASCADE
+          );
           CREATE TABLE IF NOT EXISTS favorites (
             resource_id TEXT PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE
           );
@@ -608,52 +614,125 @@ class Library {
     }
   }
 
-  Future<bool> remove(String id) => _locked(staging, () async {
-    File? original;
-    File? parked;
-    late final bool removed;
-    try {
-      removed = _transaction(() {
-        if (_db.select(
-              "SELECT 1 FROM journal_dependencies WHERE kind='asset' AND reference=? LIMIT 1",
-              [id],
-            ).isNotEmpty ||
-            _db.select('SELECT 1 FROM refs WHERE resource_id = ? LIMIT 1', [
-              id,
-            ]).isNotEmpty) {
-          return false;
+  Set<String> get hiddenWallpapers => {
+    for (final row in _db.select('SELECT resource_id FROM hidden_wallpapers'))
+      row['resource_id'] as String,
+  };
+
+  void showWallpaper(String id) {
+    _db.execute('DELETE FROM hidden_wallpapers WHERE resource_id = ?', [id]);
+  }
+
+  Set<int> get hiddenCursorSchemes => {
+    for (final row in _db.select(
+      'SELECT version_id FROM hidden_cursor_schemes',
+    ))
+      row['version_id'] as int,
+  };
+
+  // Keep a shared image available to its owners, but out of the picker.
+  Future<bool> removeWallpaper(String id) => _withRemoval((removeUnused) {
+    if (_db.select("SELECT 1 FROM resources WHERE id=? AND kind='image'", [
+      id,
+    ]).isEmpty) {
+      throw ArgumentError.value(id);
+    }
+    if (removeUnused(id)) return true;
+    _db.execute('INSERT OR IGNORE INTO hidden_wallpapers VALUES (?)', [id]);
+    return false;
+  });
+
+  Future<void> removeCursorSuite(int version, Iterable<int> schemeCopies) =>
+      _withRemoval((removeUnused) {
+        final kind = _db.select(
+          "SELECT kind FROM versions WHERE id=? AND scope='active'",
+          [version],
+        ).single['kind'];
+        if (kind != 'cursor' && kind != 'scheme') {
+          throw ArgumentError.value(version);
         }
-        final rows = _db.select(
-          'SELECT extension FROM resources WHERE id = ?',
-          [id],
+        // Otherwise the same set reappears via the legacy scheme fallback.
+        for (final id in {...schemeCopies, if (kind == 'scheme') version}) {
+          _db.execute(
+            """
+            INSERT OR IGNORE INTO hidden_cursor_schemes
+            SELECT id FROM versions WHERE id=? AND kind='scheme' AND scope='active'
+          """,
+            [id],
+          );
+        }
+        if (kind == 'scheme') return;
+        final candidates = _db.select(
+          """
+          SELECT r.id FROM refs f JOIN resources r ON r.id = f.resource_id
+          WHERE f.version_id=? AND (r.kind='cursor' OR
+            r.id IN (SELECT resource_id FROM hidden_wallpapers))
+        """,
+          [version],
         );
-        if (rows.isEmpty) return false;
-        final file = _asset(id, rows.single['extension'] as String);
-        if (isLinkedImportPath(file.path)) {
-          throw FileSystemException('资源文件不可为链接', file.path);
+        _db.execute('DELETE FROM refs WHERE version_id=?', [version]);
+        _db.execute('DELETE FROM versions WHERE id=?', [version]);
+        for (final row in candidates) {
+          removeUnused(row['id'] as String);
         }
-        if (file.existsSync()) {
-          final name = p.basename(file.path);
-          var sequence = DateTime.now().microsecondsSinceEpoch;
-          String parkedPath;
-          do {
-            parkedPath = p.join(staging.path, '$name.removed.$sequence');
-            sequence++;
-          } while (FileSystemEntity.typeSync(parkedPath, followLinks: false) !=
-                  FileSystemEntityType.notFound ||
-              isLinkedImportPath(parkedPath));
-          original = file;
-          parked = file.renameSync(parkedPath);
-        }
-        _db.execute('DELETE FROM resources WHERE id = ?', [id]);
-        return true;
       });
+
+  Future<bool> remove(String id) =>
+      _withRemoval((removeUnused) => removeUnused(id));
+
+  bool _removeUnused(String id, Map<File, String> parked) {
+    if (_db.select(
+          "SELECT 1 FROM journal_dependencies WHERE kind='asset' AND reference=? LIMIT 1",
+          [id],
+        ).isNotEmpty ||
+        _db.select('SELECT 1 FROM refs WHERE resource_id = ? LIMIT 1', [
+          id,
+        ]).isNotEmpty) {
+      return false;
+    }
+    final rows = _db.select('SELECT extension FROM resources WHERE id = ?', [
+      id,
+    ]);
+    if (rows.isEmpty) return false;
+    final file = _asset(id, rows.single['extension'] as String);
+    if (isLinkedImportPath(file.path)) {
+      throw FileSystemException('资源文件不可为链接', file.path);
+    }
+    if (file.existsSync()) {
+      final name = p.basename(file.path);
+      var sequence = DateTime.now().microsecondsSinceEpoch;
+      String parkedPath;
+      do {
+        parkedPath = p.join(staging.path, '$name.removed.$sequence');
+        sequence++;
+      } while (FileSystemEntity.typeSync(parkedPath, followLinks: false) !=
+              FileSystemEntityType.notFound ||
+          isLinkedImportPath(parkedPath));
+      parked[file.renameSync(parkedPath)] = file.path;
+    }
+    _db.execute('DELETE FROM resources WHERE id = ?', [id]);
+    return true;
+  }
+
+  // Park files alongside the database transaction so a failed multi-file
+  // removal can restore every asset, including after a process interruption.
+  Future<T> _withRemoval<T>(
+    T Function(bool Function(String) removeUnused) action,
+  ) => _locked(staging, () async {
+    final parked = <File, String>{};
+    late final T result;
+    try {
+      result = _transaction(() => action((id) => _removeUnused(id, parked)));
     } catch (_) {
-      if (parked != null) parked!.renameSync(original!.path);
+      for (final entry in parked.entries) {
+        entry.key.renameSync(entry.value);
+      }
       rethrow;
     }
-    if (parked != null) await _discard(parked!);
-    return removed;
+    for (final file in parked.keys) {
+      await _discard(file);
+    }
+    return result;
   });
 
   void _upgradeJournal() => _transaction(() {

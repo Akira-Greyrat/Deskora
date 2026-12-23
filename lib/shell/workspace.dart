@@ -196,17 +196,16 @@ class _WorkspaceState extends State<Workspace>
 
   Widget navItem(String name, IconData icon, {VoidCallback? press}) {
     final active = name == (preferencesOpen ? '偏好设置' : widget.active);
+    final glass = WindowGlass.paletteOf(context);
     final button = TextButton(
       key: ValueKey(name),
       focusNode: nodes[name],
       onPressed: press ?? () => navigate(name),
       style: TextButton.styleFrom(
-        foregroundColor: active
-            ? Theme.of(context).colorScheme.primary
-            : Theme.of(context).colorScheme.onSurface,
+        foregroundColor: active ? glass.accent : glass.text,
         backgroundColor: active
-            ? Theme.of(context).colorScheme.surface
-            : Theme.of(context).colorScheme.surface.withValues(alpha: .38),
+            ? glass.surface
+            : glass.surface.withValues(alpha: .38),
         padding: EdgeInsets.zero,
         minimumSize: Size.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -252,7 +251,7 @@ class _WorkspaceState extends State<Workspace>
                               height: 6,
                               margin: const EdgeInsets.only(right: 8),
                               decoration: BoxDecoration(
-                                color: Theme.of(context).colorScheme.primary,
+                                color: glass.accent,
                                 shape: BoxShape.circle,
                               ),
                             ),
@@ -360,7 +359,6 @@ class _WorkspaceState extends State<Workspace>
                     style: IconButton.styleFrom(
                       shape: const LinearBorder(),
                       padding: EdgeInsets.zero,
-                      hoverColor: Colors.black.withValues(alpha: .06),
                     ),
                     onPressed: toggleSettings,
                     icon: Semantics(
@@ -370,7 +368,7 @@ class _WorkspaceState extends State<Workspace>
                         size: const Size.square(18),
                         painter: _PanelIcon(
                           !panes.collapsed,
-                          Theme.of(context).colorScheme,
+                          WindowGlass.paletteOf(context),
                         ),
                       ),
                     ),
@@ -529,12 +527,7 @@ class _WorkspaceState extends State<Workspace>
         },
         child: Focus(
           autofocus: true,
-          child: ColoredBox(
-            color: Theme.of(context).colorScheme.surface.withValues(
-              alpha: Theme.of(context).brightness == Brightness.dark
-                  ? .82
-                  : .12,
-            ),
+          child: WindowGlass(
             child: Column(
               children: [
                 bar(modal),
@@ -697,7 +690,7 @@ class _HiddenPane extends StatelessWidget {
 // Keep the outline fixed; the filled strip mirrors the visible settings pane.
 class _PanelIcon extends CustomPainter {
   const _PanelIcon(this.open, this.colors);
-  final ColorScheme colors;
+  final DeskoraPalette colors;
   final bool open;
   @override
   void paint(Canvas canvas, Size size) {
@@ -705,13 +698,13 @@ class _PanelIcon extends CustomPainter {
     if (open) {
       canvas.drawRect(
         const Rect.fromLTRB(15.5, 4, 21.5, 20),
-        Paint()..color = colors.primary.withValues(alpha: .45),
+        Paint()..color = colors.accent.withValues(alpha: .45),
       );
     }
     final stroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.7
-      ..color = (open ? colors.primary : colors.onSurface);
+      ..color = (open ? colors.accent : colors.text);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         const Rect.fromLTRB(2, 3.5, 22, 20.5),

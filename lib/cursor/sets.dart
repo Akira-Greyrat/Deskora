@@ -361,20 +361,30 @@ Map<String, Object?>? _cursorConfig(Map<String, Object?> record) {
 }
 
 class SuiteInfo {
-  const SuiteInfo(this.id, this.name, this.roles, this.cover, this.size);
+  const SuiteInfo(
+    this.id,
+    this.name,
+    this.roles,
+    this.cover,
+    this.size, {
+    this.schemeCopies = const [],
+  });
   final int id;
   final String name;
   final Map<String, String> roles;
   final String? cover;
   final int? size;
+  final List<int> schemeCopies;
   static Future<List<SuiteInfo>> list(Library library) async {
     final result = <SuiteInfo>[];
     // Older installations may have cursor files referenced only by a
     // desktop scheme. Reuse those references without copying or migrating.
-    final seen = <String>{};
+    final copies = <String, List<int>>{};
+    final hidden = library.hiddenCursorSchemes;
     for (final kind in ['cursor', 'scheme']) {
       for (final row in await library.versions(kind)) {
         final id = row['id'] as int;
+        if (kind == 'scheme' && hidden.contains(id)) continue;
         try {
           final config = _cursorConfig(await library.loadVersion(id));
           if (config == null) continue;
@@ -384,7 +394,12 @@ class SuiteInfo {
             data['size'],
             for (final role in cursorRoles.keys) roles[role],
           ]);
-          if (!seen.add(key) && kind == 'scheme') continue;
+          final seen = copies.containsKey(key);
+          final schemes = copies.putIfAbsent(key, () => []);
+          if (kind == 'scheme') {
+            schemes.add(id);
+            if (seen) continue;
+          }
           result.add(
             SuiteInfo(
               id,
@@ -392,6 +407,7 @@ class SuiteInfo {
               roles,
               data['image'] as String?,
               data['size'] as int?,
+              schemeCopies: schemes,
             ),
           );
         } on FormatException {

@@ -11,6 +11,7 @@ import 'package:deskora/packages/format.dart';
 import 'package:deskora/windows/wallpaper_host.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:deskora/apply/module.dart';
 import 'package:deskora/wallpaper/module.dart';
 
@@ -125,6 +126,67 @@ void main() {
       throwsFormatException,
     );
   });
+  test('删除未引用壁纸只清理副本，共享壁纸可重新加入', () async {
+    final first = images['screen1']!, second = images['screen2']!;
+    final local = lib.resolve(first);
+    expect(await lib.removeWallpaper(first), isTrue);
+    expect(local.existsSync(), isFalse);
+    expect(File(original['A']!).existsSync(), isTrue);
+    final version = await lib.save('ime', '皮肤', {'image': second}, {second});
+    expect(await lib.removeWallpaper(second), isFalse);
+    expect(lib.hiddenWallpapers, {second});
+    expect((await lib.loadVersion(version))['image'], second);
+    expect(lib.resolve(second).existsSync(), isTrue);
+    lib.showWallpaper(second);
+    expect(lib.hiddenWallpapers, isEmpty);
+  });
+
+  testWidgets('壁纸缩略图可定位，确认删除后清除选图且不删除已保存版本', (tester) async {
+    tester.view.physicalSize = const Size(1440, 960);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel('deskora/window');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    Object? location;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'revealFiles') location = call.arguments;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(DeskoraApp.desktop(library: lib));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byKey(const ValueKey('桌面背景')));
+    await tap(find.bySemanticsLabel('打开文件所在位置').first);
+    expect(location, [lib.resolve(images['screen1']!).path]);
+    expect(find.text('请从下方选择或导入壁纸'), findsOneWidget);
+    await tap(find.text('0.png'));
+    await tap(find.text('保存壁纸'));
+    await tap(find.bySemanticsLabel('删除壁纸').first);
+    await tap(find.text('取消'));
+    expect(find.text('0.png'), findsOneWidget);
+    await tap(find.bySemanticsLabel('删除壁纸').first);
+    await tester.tap(find.text('删除'));
+    for (var i = 0; i < 100 && find.text('0.png').evaluate().isNotEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('0.png'), findsNothing);
+    expect(find.text('1.png'), findsOneWidget);
+    expect(find.text('请从下方选择或导入壁纸'), findsOneWidget);
+    await tap(find.text('打开已保存版本'));
+    await tap(find.textContaining('·  #'));
+    expect(find.text('请从下方选择或导入壁纸'), findsNothing);
+  });
+
   testWidgets('入口、选图、版本和预检', (tester) async {
     tester.view.physicalSize = const Size(1440, 960);
     tester.view.devicePixelRatio = 1;

@@ -78,6 +78,57 @@ void main() {
     expect(find.text('草稿文字'), findsOneWidget);
   });
 
+  testWidgets('应用配色只改变内容，毛玻璃和窗口控件跟随系统明暗', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final platform = tester.binding.platformDispatcher;
+    addTearDown(platform.clearPlatformBrightnessTestValue);
+    final prefs = Preferences();
+    await tester.pumpWidget(
+      DeskoraApp(
+        preferences: prefs,
+        home: const Workspace(settings: Text('设置'), child: Text('编辑区')),
+      ),
+    );
+    Color tint() => tester
+        .widget<ColoredBox>(find.byKey(const ValueKey('window-glass')))
+        .color;
+    Color? iconColor(String label) => IconTheme.of(
+      tester.element(
+        find.byWidgetPredicate((w) => w is Icon && w.semanticLabel == label),
+      ),
+    ).color;
+    for (final brightness in Brightness.values) {
+      platform.platformBrightnessTestValue = brightness;
+      prefs.set(Preference.theme, 'paper');
+      prefs.set(Preference.accent, 'auto');
+      await tester.pumpAndSettle();
+      final initial = tint();
+      expect(initial.a, closeTo(.12, .001));
+      final menu = iconColor('收起导航');
+      final caption = iconColor('最小化');
+      expect(menu, caption);
+      expect(
+        menu!.computeLuminance(),
+        brightness == Brightness.dark ? greaterThan(.5) : lessThan(.5),
+      );
+      prefs.set(Preference.theme, 'charcoal');
+      prefs.set(Preference.accent, '#e64a4f');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(tint(), initial);
+      await tester.pumpAndSettle();
+      expect(
+        Theme.of(tester.element(find.text('编辑区'))).brightness,
+        Brightness.dark,
+      );
+      expect(tint(), initial);
+      expect(iconColor('收起导航'), menu);
+      expect(iconColor('最小化'), caption);
+    }
+  });
+
   testWidgets('内容滚动条悬停显示，窄滑块外侧也可拖动', (tester) async {
     final controller = ScrollController();
     addTearDown(controller.dispose);

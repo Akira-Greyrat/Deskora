@@ -16,6 +16,7 @@ import '../shell/controls.dart';
 import '../shell/desktop.dart';
 import '../shell/dialog.dart';
 import '../shell/preferences.dart';
+import '../shell/resource_actions.dart';
 import '../shell/window.dart';
 import '../shell/workspace.dart';
 import 'cursor_module.dart';
@@ -240,6 +241,24 @@ class _CursorEditorState extends State<CursorEditor>
       await openCursorSet(widget.library!, info.id, info.name),
       changed: false,
     );
+  });
+
+  void _remove(SuiteInfo info) => _run(() async {
+    if (!await confirmRemoval(
+          context,
+          '套件',
+          info.name,
+          '保留原始文件、已保存的方案和还原所需的资源。当前系统指针不会改变。',
+        ) ||
+        !mounted) {
+      return;
+    }
+    await widget.library!.removeCursorSuite(info.id, info.schemeCopies);
+    if (!mounted) return;
+    setState(() {
+      rows = _list();
+      status = '已删除套件「${info.name}」';
+    });
   });
 
   Future<void> _open() => _replace(() async {
@@ -742,6 +761,7 @@ class _CursorEditorState extends State<CursorEditor>
                                               mode: layout,
                                               open: _view,
                                               export: _export,
+                                              remove: _remove,
                                               pickFolder: () =>
                                                   _pick(folder: true),
                                             ),

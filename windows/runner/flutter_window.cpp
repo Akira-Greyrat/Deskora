@@ -1,8 +1,13 @@
 #include "flutter_window.h"
 #include "resource.h"
 
+#include <shlobj.h>
+
+#include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 #include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -10,6 +15,34 @@
 namespace {
 constexpr wchar_t kPreferences[] = L"Software\\Akira-Greyrat\\Deskora";
 constexpr wchar_t kIconValue[] = L"AppIcon";
+
+// Deskora stores assets together. Select every distinct role in one Explorer
+// window, even when the path contains spaces, commas or non-ASCII characters.
+bool RevealFiles(const flutter::EncodableList& files) {
+  if (files.empty()) return false;
+  struct FreeItem {
+    using pointer = PIDLIST_ABSOLUTE;
+    void operator()(pointer item) const { ILFree(item); }
+  };
+  using Item = std::unique_ptr<ITEMIDLIST, FreeItem>;
+  std::filesystem::path parent;
+  std::vector<Item> items;
+  std::vector<PCUITEMID_CHILD> children;
+  for (const auto& value : files) {
+    const auto* text = std::get_if<std::string>(&value);
+    if (!text) return false;
+    const auto path = std::filesystem::u8path(*text);
+    if (!path.is_absolute()) return false;
+    if (parent.empty()) parent = path.parent_path();
+    if (path.parent_path() != parent) return false;
+    items.emplace_back(ILCreateFromPathW(path.c_str()));
+    if (!items.back()) return false;
+    children.push_back(ILFindLastID(items.back().get()));
+  }
+  Item folder(ILCreateFromPathW(parent.c_str()));
+  return folder && SUCCEEDED(SHOpenFolderAndSelectItems(
+      folder.get(), static_cast<UINT>(children.size()), children.data(), 0));
+}
 
 std::wstring PortableIconPath() {
   std::wstring path(32768, L'\0');
@@ -120,6 +153,12 @@ bool FlutterWindow::OnCreate() {
       const auto* choice = std::get_if<int32_t>(call.arguments());
       if (!choice || !SetAppIcon(*choice, true)) {
         result->Error("icon_unavailable", "Cannot update the app icon");
+        return;
+      }
+    } else if (method == "revealFiles") {
+      const auto* files = std::get_if<flutter::EncodableList>(call.arguments());
+      if (!files || !RevealFiles(*files)) {
+        result->Error("reveal_failed", "Cannot locate the selected files");
         return;
       }
     } else if (method == "drag") {

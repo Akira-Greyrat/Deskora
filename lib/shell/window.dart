@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'preferences.dart';
+
 const _channel = MethodChannel('deskora/window');
 
 enum DeskoraIcon {
@@ -34,6 +36,26 @@ class AppIconScope extends InheritedWidget {
 
 const captionWidth = 3 * 46.0;
 const titleHeight = 48.0;
+
+/// Windows supplies the Acrylic backdrop using the system brightness.
+/// Keep the frame independent of the editor's palette and accent.
+class WindowGlass extends StatelessWidget {
+  const WindowGlass({super.key, required this.child});
+  final Widget child;
+
+  static DeskoraPalette paletteOf(BuildContext context) => DeskoraPalette.byId(
+    MediaQuery.platformBrightnessOf(context) == Brightness.dark
+        ? 'charcoal'
+        : 'paper',
+  );
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    key: const ValueKey('window-glass'),
+    color: paletteOf(context).surface.withValues(alpha: .12),
+    child: child,
+  );
+}
 
 // Keep explicit choices while switching editors, without overriding compact
 // defaults on a different window size.
@@ -108,6 +130,7 @@ class _DesktopWindowState extends State<DesktopWindow> {
 
   Widget button(String label, IconData icon, String command) {
     final close = command == 'close';
+    final ink = WindowGlass.paletteOf(context).text;
     return SizedBox(
       width: 46,
       height: 34,
@@ -118,12 +141,11 @@ class _DesktopWindowState extends State<DesktopWindow> {
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => close && states.contains(WidgetState.hovered)
                 ? Colors.white
-                : Theme.of(context).colorScheme.onSurface,
+                : ink,
           ),
           overlayColor: WidgetStateProperty.resolveWith(
-            (states) => close
-                ? const Color(0xffc42b1c)
-                : Colors.black.withValues(alpha: .06),
+            (states) =>
+                close ? const Color(0xffc42b1c) : ink.withValues(alpha: .07),
           ),
         ),
         onPressed: () => _channel.invokeMethod<void>(command),
@@ -172,24 +194,31 @@ class TitleStrip extends StatelessWidget implements PreferredSizeWidget {
   Size get preferredSize => const Size.fromHeight(titleHeight);
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: titleHeight,
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ?menu,
-        Expanded(
-          child: GestureDetector(
-            key: const ValueKey('window-drag'),
-            behavior: HitTestBehavior.opaque,
-            onPanStart: (_) => _channel.invokeMethod<void>('drag'),
-            onDoubleTap: () => _channel.invokeMethod<void>('toggle'),
-            child: const SizedBox.expand(),
+  Widget build(BuildContext context) => IconButtonTheme(
+    data: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        foregroundColor: WindowGlass.paletteOf(context).text,
+      ).merge(IconButtonTheme.of(context).style),
+    ),
+    child: SizedBox(
+      height: titleHeight,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ?menu,
+          Expanded(
+            child: GestureDetector(
+              key: const ValueKey('window-drag'),
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) => _channel.invokeMethod<void>('drag'),
+              onDoubleTap: () => _channel.invokeMethod<void>('toggle'),
+              child: const SizedBox.expand(),
+            ),
           ),
-        ),
-        ?panel,
-        const SizedBox(width: captionWidth),
-      ],
+          ?panel,
+          const SizedBox(width: captionWidth),
+        ],
+      ),
     ),
   );
 }
@@ -198,13 +227,10 @@ class SecondaryPage extends StatelessWidget {
   const SecondaryPage({super.key, required this.child});
   final Widget child;
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: Theme.of(context).colorScheme.surface,
-    child: Column(
-      children: [
-        const TitleStrip(),
-        Expanded(child: child),
-      ],
-    ),
+  Widget build(BuildContext context) => Column(
+    children: [
+      const WindowGlass(child: TitleStrip()),
+      Expanded(child: child),
+    ],
   );
 }

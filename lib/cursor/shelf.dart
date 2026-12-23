@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:forui/forui.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../library/store.dart';
 import '../shell/controls.dart';
+import '../shell/resource_actions.dart';
 import '../shell/window.dart';
 import 'cursor_module.dart';
 import 'decode.dart';
@@ -117,12 +119,13 @@ class SuiteShelf extends StatelessWidget {
     required this.mode,
     required this.open,
     required this.export,
+    required this.remove,
     required this.pickFolder,
   });
   final Library library;
   final List<SuiteInfo> rows;
   final int mode;
-  final ValueChanged<SuiteInfo> open, export;
+  final ValueChanged<SuiteInfo> open, export, remove;
   final VoidCallback pickFolder;
   @override
   Widget build(BuildContext context) {
@@ -156,20 +159,26 @@ class SuiteShelf extends StatelessWidget {
     }
     return LayoutBuilder(
       builder: (_, b) {
+        // Let sidebars change the number of cards per row, not their size.
+        const cardWidth = 288.0, gap = 16.0, gutter = 5.0;
+        final available = math.max(0.0, b.maxWidth - gutter);
         final cols = mode == 0
             ? 1
             : mode == 1
-            ? ((b.maxWidth + 14) / 235).floor().clamp(1, 6)
+            ? math.max(1, ((available + gap) / (cardWidth + gap)).floor())
             : ((b.maxWidth + 16) / 520).floor().clamp(1, 3);
-        final width = (b.maxWidth - 16 * (cols - 1)) / cols;
+        final width = (available - gap * (cols - 1)) / cols;
+        final spare = mode == 1
+            ? math.max(0.0, (width - cardWidth) * cols)
+            : 0.0;
         final height = MediaQuery.textScalerOf(context).scale(15) * 2.6 + 38;
         return GridView.builder(
           key: PageStorageKey('cursor-shelf-$mode'),
-          padding: const EdgeInsets.only(bottom: 12, right: 5),
+          padding: EdgeInsets.only(bottom: 12, right: gutter + spare),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: cols,
-            crossAxisSpacing: 16,
-            mainAxisSpacing: mode == 0 ? 8 : 16,
+            crossAxisSpacing: gap,
+            mainAxisSpacing: mode == 0 ? 8 : gap,
             mainAxisExtent:
                 height +
                 (mode == 0
@@ -229,8 +238,18 @@ class SuiteShelf extends StatelessWidget {
               ],
             ),
           ),
-          Controls.action('导出套件', FLucideIcons.download, () => export(item)),
-          const Icon(FLucideIcons.chevronRight, size: 17, color: slate),
+          resourceAction(
+            '打开文件所在位置',
+            FLucideIcons.folderOpen,
+            () => revealResources(context, library, item.roles.values),
+          ),
+          resourceAction('导出套件', FLucideIcons.download, () => export(item)),
+          resourceAction(
+            '删除套件',
+            FLucideIcons.trash2,
+            () => remove(item),
+            destructive: true,
+          ),
         ],
       ),
     );

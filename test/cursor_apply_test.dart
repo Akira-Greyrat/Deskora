@@ -2,8 +2,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:deskora/main.dart';
 import 'package:deskora/cursor/grid.dart';
+import 'package:deskora/cursor/shelf.dart';
+import 'package:deskora/shell/workspace.dart';
 import 'package:path/path.dart' as p;
 import 'package:deskora/apply/coordinator.dart';
 import 'package:deskora/apply/journal.dart';
@@ -323,6 +326,53 @@ void main() {
     );
   });
 
+  testWidgets('收放两侧栏时套件卡片保持尺寸，窄窗口允许单列缩小', (tester) async {
+    tester.view.physicalSize = const Size(1520, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final id = (await tester.runAsync(() => ingest('a.cur', originalBytes)))!;
+    await tester.pumpWidget(
+      DeskoraApp(
+        home: Workspace(
+          settings: const Text('设置'),
+          child: SuiteShelf(
+            library: library,
+            rows: [
+              for (var i = 0; i < 4; i++)
+                SuiteInfo(i, '套件$i', {'Arrow': id}, null, null),
+            ],
+            mode: 1,
+            open: (_) {},
+            export: (_) {},
+            remove: (_) {},
+            pickFolder: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Rect tile(int i) => tester.getRect(find.byKey(ValueKey('suite-$i')));
+    final original = tile(0).size;
+    expect(tile(1).left - tile(0).right, 16);
+    expect(tile(3).top, greaterThan(tile(0).top));
+    for (final label in ['收起导航', '收起设置', '展开设置', '展开导航']) {
+      await tester.tap(find.bySemanticsLabel(label));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(tile(0).size, original);
+      await tester.pumpAndSettle();
+      expect(tile(0).size, original);
+      if (label == '收起设置') expect(tile(3).top, tile(0).top);
+    }
+    tester.view.physicalSize = const Size(520, 900);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('展开导航'));
+    await tester.pumpAndSettle();
+    expect(tile(0).width, lessThan(original.width));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('从详情页调整大小、套用并还原后可返回三种套件视图', (tester) async {
     tester.view.physicalSize = const Size(1440, 980);
     tester.view.devicePixelRatio = 1;
@@ -382,6 +432,128 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('三种视图都可定位及删除套件，取消不影响文件', (tester) async {
+    tester.view.physicalSize = const Size(1440, 980);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late File arrow, wait;
+    await tester.runAsync(() async {
+      final a = await ingest('a.cur', originalBytes);
+      final b = await ingest('wait.ani', ani([0, 1]));
+      arrow = library.resolve(a);
+      wait = library.resolve(b);
+      await library.save(
+        'cursor',
+        '星空',
+        {
+          'roles': {'Arrow': a, 'Help': a, 'Wait': b},
+        },
+        {a, b},
+      );
+    });
+    const channel = MethodChannel('deskora/window');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final locations = <List<Object?>>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'revealFiles') {
+        locations.add(call.arguments as List<Object?>);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      DeskoraApp.desktop(library: library, startWithCursors: true),
+    );
+    await tester.pumpAndSettle();
+    for (final mode in [0, 1, 2]) {
+      await tester.tap(find.byKey(ValueKey('view-$mode')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('打开文件所在位置'));
+      await tester.pumpAndSettle();
+      expect(locations.last, unorderedEquals([arrow.path, wait.path]));
+      await tester.tap(find.bySemanticsLabel('删除套件'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除套件？'), findsOneWidget);
+      if (mode != 2) {
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(arrow.existsSync(), isTrue);
+        expect(find.text('星空'), findsOneWidget);
+      }
+    }
+    await tester.tap(find.text('删除'));
+    for (var i = 0; i < 100 && find.text('星空').evaluate().isNotEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('导入第一套鼠标指针'), findsOneWidget);
+    expect(arrow.existsSync(), isFalse);
+    expect(wait.existsSync(), isFalse);
+  });
+
+  test('删除已套用的套件后仍能还原系统指针', () async {
+    final a = await ingest('a.cur', originalBytes);
+    final roles = {'Arrow': a};
+    final version = await library.save('cursor', '海岸', {'roles': roles}, {a});
+    final transaction = await apply(roles);
+    await library.removeCursorSuite(version, []);
+    expect(await SuiteInfo.list(library), isEmpty);
+    expect(File(settings.values['Arrow']!.text).existsSync(), isTrue);
+    expect(
+      (await coordinator.revert(transaction, {'cursor'})).status,
+      'restored',
+    );
+    expect(settings.values['Arrow']!.text, originalArrow.text);
+  });
+
+  test('删除旧方案派生的套件不会删除原方案或暴露相同副本', () async {
+    final id = await ingest('a.cur', originalBytes);
+    final config = {
+      'modules': {
+        'cursor': {
+          'roles': {'Arrow': id},
+        },
+      },
+    };
+    await library.save('scheme', '春', config, {id});
+    await library.save('scheme', '夏', config, {id});
+    final suite = (await SuiteInfo.list(library)).single;
+    await library.removeCursorSuite(suite.id, suite.schemeCopies);
+    expect(await SuiteInfo.list(library), isEmpty);
+    expect(await library.versions('scheme'), hasLength(2));
+    expect(library.resolve(id).existsSync(), isTrue);
+    await library.save('scheme', '秋', config, {id});
+    expect((await SuiteInfo.list(library)).single.name, '秋');
+  });
+
+  test('删除一个套件只清理它独占的指针', () async {
+    final arrow = await ingest('a.cur', originalBytes);
+    final help = await ingest('help.cur', cur([(size: 8, x: 2, y: 3)]));
+    final shared = await library.save(
+      'cursor',
+      '保留',
+      {
+        'roles': {'Arrow': arrow},
+      },
+      {arrow},
+    );
+    final removed = await library.save(
+      'cursor',
+      '删除',
+      {
+        'roles': {'Arrow': arrow, 'Help': help},
+      },
+      {arrow, help},
+    );
+    await library.removeCursorSuite(removed, []);
+    expect((await SuiteInfo.list(library)).single.id, shared);
+    expect(library.resolve(arrow).existsSync(), isTrue);
+    expect(() => library.resolve(help), throwsArgumentError);
+  });
+
   test('旧桌面方案中的套件可打开，单独保存后不重复列出', () async {
     final id = await ingest('Arrow.cur', cur([(size: 8, x: 1, y: 3)]));
     final config = {
@@ -400,6 +572,16 @@ void main() {
     expect(set.roles, config['roles']);
     final saved = await set.save(library);
     expect((await SuiteInfo.list(library)).single.id, saved);
+    final suite = (await SuiteInfo.list(library)).single;
+    await library.removeCursorSuite(suite.id, suite.schemeCopies);
+    expect(await SuiteInfo.list(library), isEmpty);
+    expect((await library.versions('scheme')).single['id'], version);
+    expect(
+      (await openCursorSet(library, version, '海岸')).roles,
+      config['roles'],
+    );
+    await set.save(library);
+    expect(await SuiteInfo.list(library), hasLength(1));
   });
 
   test('刷新失败时恢复所触及的注册表值', () async {
